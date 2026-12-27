@@ -1,0 +1,2072 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Konigs</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <style>
+    :root {
+      --chiara: #f0d9b5;
+      --scura: #b58863;
+      --selezionata: rgba(246, 246, 105, 0.78);
+      --mossa-legale: rgba(20, 85, 30, 0.55);
+      --cattura-legale: rgba(180, 35, 35, 0.65);
+      --board-size: min(84vh, 52vw, 760px);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #161512;
+      color: #bababa;
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px 20px;
+    }
+
+    .layout {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      width: 100%;
+      max-width: 1520px;
+    }
+
+    .scacchiera-wrapper {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 0 0 auto;
+    }
+
+    .eval-colonna {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .eval-valore-sopra {
+      min-height: 20px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #262421;
+      border: 1px solid #3c3935;
+      color: #ffffff;
+      font-family: monospace;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-align: center;
+      white-space: nowrap;
+      user-select: none;
+    }
+
+    .eval-valore-sopra.nascosta {
+      visibility: hidden;
+    }
+
+    .eval-bar {
+      width: 24px;
+      height: calc(var(--board-size) - 26px);
+      background: #22201d;
+      border: 2px solid #3c3935;
+      border-radius: 5px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      user-select: none;
+    }
+
+    .eval-bar.invertita {
+      flex-direction: column-reverse;
+    }
+
+    .eval-bar.nascosta {
+      visibility: hidden;
+    }
+
+    .eval-nero {
+      width: 100%;
+      background: #1b1917;
+      transition: height 0.25s ease-out;
+      will-change: height;
+    }
+
+    .eval-bianco {
+      width: 100%;
+      flex: 1;
+      background: #f2f0ec;
+    }
+
+    .board-container {
+      position: relative;
+      width: var(--board-size);
+      height: var(--board-size);
+      border: 4px solid #2b2926;
+      border-radius: 4px;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .scacchiera {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      width: 100%;
+      height: 100%;
+    }
+
+    .layer-pezzi {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .pezzo-fluido {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 12.5%;
+      height: 12.5%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+      pointer-events: auto;
+      cursor: grab;
+    }
+
+    .pezzo-fluido.senza-animazione {
+      transition: none;
+    }
+
+    .pezzo-fluido img {
+      width: 86%;
+      height: 86%;
+      object-fit: contain;
+      pointer-events: none;
+      user-select: none;
+    }
+
+    .pannello-laterale {
+      flex: 1 1 520px;
+      max-width: 680px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .filtro-range-box {
+      background: #262421;
+      border: 1px solid #3c3935;
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .filtro-range-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: #e6e6e6;
+    }
+
+    .filtro-range-valori {
+      font-family: monospace;
+      font-size: 0.82rem;
+      color: #8cc4f7;
+    }
+
+    .cursori-riga {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .cursore-gruppo {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 0.8rem;
+      color: #c8c5be;
+    }
+
+    .cursore-label {
+      display: flex;
+      justify-content: space-between;
+      font-weight: 600;
+    }
+
+    .cursore-gruppo input[type="range"] {
+      width: 100%;
+      accent-color: #3692e7;
+      cursor: pointer;
+      margin: 0;
+    }
+
+    .griglia-due-colonne {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      align-items: start;
+    }
+
+    .span-due-colonne {
+      grid-column: 1 / -1;
+    }
+
+    .elo-banner {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .elo-box {
+      background: #262421;
+      border: 1px solid #3c3935;
+      border-radius: 8px;
+      padding: 10px 12px;
+      text-align: center;
+    }
+
+    .elo-etichetta {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #9e9b95;
+      margin-bottom: 4px;
+    }
+
+    .elo-valore {
+      font-size: 1.75rem;
+      font-weight: 800;
+      color: #ffffff;
+      line-height: 1.1;
+    }
+
+    .account-box,
+    .risolti-box {
+      background: #262421;
+      border: 1px solid #3c3935;
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .risolti-titolo {
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: #dcdcdc;
+    }
+
+    .risolti-lista {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 92px;
+      overflow-y: auto;
+    }
+
+    .chip-puzzle {
+      padding: 5px 9px;
+      border-radius: 5px;
+      border: 1px solid #48443f;
+      background: #1c1a17;
+      color: #d8d5ce;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .chip-puzzle:hover {
+      background: #2d2a26;
+    }
+
+    .chip-puzzle.risolto {
+      border-color: #2e8b46;
+    }
+
+    .account-campi {
+      display: flex;
+      gap: 8px;
+    }
+
+    .account-campi input {
+      flex: 1;
+      min-width: 0;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid #47433e;
+      background: #1a1815;
+      color: #f0f0f0;
+      font-size: 0.88rem;
+    }
+
+    .account-stato {
+      font-size: 0.82rem;
+      color: #b8b5ae;
+      min-height: 1.1em;
+    }
+
+    .bottoni {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    button {
+      padding: 9px 12px;
+      border-radius: 6px;
+      border: none;
+      background: #3692e7;
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.88rem;
+    }
+
+    button:hover:not(:disabled) {
+      background: #287ec9;
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    button.secondario {
+      background: #302e2b;
+      color: #dcdcdc;
+    }
+
+    button.secondario:hover:not(:disabled) {
+      background: #3e3b37;
+    }
+
+    button.freccia {
+      padding: 8px 13px;
+      font-size: 1rem;
+      line-height: 1;
+    }
+
+    button.verde {
+      background: #2e8b46;
+    }
+
+    button.verde:hover:not(:disabled) {
+      background: #247138;
+    }
+
+    .info {
+      font-size: 0.92rem;
+      color: #e6e6e6;
+      background: #262421;
+      border: 1px solid #3c3935;
+      border-radius: 6px;
+      padding: 9px 12px;
+      min-height: 1.2em;
+    }
+
+    .info a {
+      color: #5ea8f0;
+      text-decoration: none;
+      word-break: break-all;
+    }
+
+    .info a:hover {
+      text-decoration: underline;
+    }
+
+    .cella {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+    }
+
+    .cella.chiara {
+      background: var(--chiara);
+      color: var(--scura);
+    }
+
+    .cella.scura {
+      background: var(--scura);
+      color: var(--chiara);
+    }
+
+    .coord-riga {
+      position: absolute;
+      top: 3px;
+      left: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1;
+      pointer-events: none;
+      z-index: 4;
+      opacity: 0.9;
+    }
+
+    .coord-colonna {
+      position: absolute;
+      bottom: 3px;
+      right: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1;
+      pointer-events: none;
+      z-index: 4;
+      opacity: 0.9;
+    }
+
+    .cella.in-scacco-re::after {
+      content: "";
+      inset: 0;
+      position: absolute;
+      background: radial-gradient(
+        circle,
+        rgba(235, 35, 35, 0.92) 0%,
+        rgba(215, 25, 25, 0.58) 46%,
+        rgba(215, 25, 25, 0.0) 74%
+      );
+      box-shadow: inset 0 0 14px rgba(255, 50, 50, 0.72);
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .cella.selezionata::after {
+      content: "";
+      inset: 0;
+      position: absolute;
+      background: var(--selezionata);
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .cella.mossa-legale::before {
+      content: "";
+      width: 26%;
+      height: 26%;
+      border-radius: 50%;
+      background: var(--mossa-legale);
+      position: absolute;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    .cella.cattura-legale::before {
+      content: "";
+      width: 82%;
+      height: 82%;
+      border-radius: 50%;
+      border: 6px solid var(--cattura-legale);
+      background: transparent;
+      position: absolute;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    .bollino-mossa {
+      position: absolute;
+      top: 4%;
+      right: 4%;
+      width: 30%;
+      height: 30%;
+      min-width: 22px;
+      min-height: 22px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: clamp(11px, 2.2vw, 17px);
+      line-height: 1;
+      color: #ffffff;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.55);
+      border: 2px solid #ffffff;
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    .bollino-migliore { background: #1b9aaa; }
+    .bollino-buona { background: #2e9e44; }
+    .bollino-imprecisione { background: #d4a017; }
+    .bollino-errore { background: #e67e22; }
+    .bollino-blunder { background: #d62828; }
+
+    .log {
+      background: #1c1a17;
+      border: 1px solid #3c3935;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: monospace;
+      font-size: 0.85rem;
+      color: #e6e6e6;
+      line-height: 1.45;
+      max-height: 92px;
+      overflow-y: auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 6px;
+      align-items: center;
+    }
+
+    .mossa-item {
+      padding: 1px 4px;
+      border-radius: 4px;
+    }
+
+    .mossa-item.attiva {
+      background: #3692e7;
+      color: #ffffff;
+      font-weight: 700;
+    }
+
+    .analisi {
+      background: #262421;
+      border: 1px solid #3c3935;
+      border-radius: 6px;
+      padding: 12px;
+      font-size: 0.88rem;
+      color: #e6e6e6;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .analisi.nascosta {
+      display: none;
+    }
+
+    .analisi p {
+      margin: 0;
+    }
+
+    .candidate-box {
+      margin-top: 4px;
+      padding-top: 6px;
+      border-top: 1px solid #3c3935;
+      font-size: 0.85rem;
+    }
+
+    .candidate-list {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-top: 4px;
+    }
+
+    .promo-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 999;
+    }
+
+    .promo-overlay.attiva {
+      display: flex;
+    }
+
+    .promo-box {
+      background: #262421;
+      border: 1px solid #48443f;
+      border-radius: 10px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      align-items: center;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+    }
+
+    .promo-titolo {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: #f0f0f0;
+    }
+
+    .promo-scelte {
+      display: grid;
+      grid-template-columns: repeat(4, 68px);
+      gap: 10px;
+    }
+
+    .promo-btn {
+      width: 68px;
+      height: 68px;
+      padding: 6px;
+      background: #1c1a17;
+      border: 1px solid #48443f;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .promo-btn:hover {
+      background: #302e2b;
+      border-color: #3692e7;
+    }
+
+    .promo-btn img {
+      width: 82%;
+      height: 82%;
+      object-fit: contain;
+    }
+
+    @media (max-width: 900px) {
+      :root {
+        --board-size: min(82vw, 520px);
+      }
+
+      .pannello-laterale {
+        flex: 1 1 100%;
+        max-width: 520px;
+      }
+
+      .griglia-due-colonne,
+      .cursori-riga {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <div class="scacchiera-wrapper">
+      <div class="eval-colonna">
+        <div id="evalSopra" class="eval-valore-sopra nascosta">0.00</div>
+        <div id="evalBar" class="eval-bar nascosta" title="Evaluation Bar">
+          <div id="evalNero" class="eval-nero" style="height: 50%;"></div>
+          <div id="evalBianco" class="eval-bianco"></div>
+        </div>
+      </div>
+      <div class="board-container">
+        <div id="scacchiera" class="scacchiera"></div>
+        <div id="layerPezzi" class="layer-pezzi"></div>
+      </div>
+    </div>
+
+    <div class="pannello-laterale">
+      <div class="filtro-range-box">
+        <div class="filtro-range-header">
+          <span>Range difficoltà rispetto al tuo Elo</span>
+          <span id="rangeEloAssoluto" class="filtro-range-valori">Elo: 700 – 1700</span>
+        </div>
+        <div class="cursori-riga">
+          <div class="cursore-gruppo">
+            <div class="cursore-label">
+              <span>Minimo (delta)</span>
+              <span id="valoreDiffMin">-500</span>
+            </div>
+            <input id="diffMinSlider" type="range" min="-500" max="500" step="10" value="-500" />
+          </div>
+          <div class="cursore-gruppo">
+            <div class="cursore-label">
+              <span>Massimo (delta)</span>
+              <span id="valoreDiffMax">+500</span>
+            </div>
+            <input id="diffMaxSlider" type="range" min="-500" max="500" step="10" value="500" />
+          </div>
+        </div>
+      </div>
+
+      <div class="griglia-due-colonne">
+        <div class="elo-banner">
+          <div class="elo-box">
+            <div class="elo-etichetta">Il tuo Elo</div>
+            <div id="eloGiocatore" class="elo-valore">-</div>
+          </div>
+          <div class="elo-box">
+            <div class="elo-etichetta">Elo Puzzle</div>
+            <div id="eloPuzzle" class="elo-valore">?</div>
+          </div>
+        </div>
+
+        <div class="account-box">
+          <div class="account-campi">
+            <input id="nomeInput" type="text" placeholder="Nome" autocomplete="username" />
+            <input id="passwordInput" type="password" placeholder="Password" autocomplete="current-password" />
+          </div>
+          <div class="bottoni">
+            <button id="loginBtn" type="button">Entra</button>
+            <button id="registratiBtn" type="button" class="verde">Crea account</button>
+          </div>
+          <div id="accountStato" class="account-stato">Non hai effettuato l'accesso.</div>
+        </div>
+
+        <div class="info">
+          <div id="statoTurno"></div>
+          <div id="sitoProblema" style="margin-top: 8px;">Sito: -</div>
+          <div id="log" class="log" style="margin-top: 8px;">Mosse giocate: -</div>
+        </div>
+
+        <div id="analisiStockfish" class="analisi nascosta">
+          <span id="modalitaMossa" style="display:none;">-</span>
+          <span id="giudizioMossa" style="display:none;">-</span>
+          <span id="evalAttuale" style="display:none;">-</span>
+          <span id="profonditaSf" style="display:none;"></span>
+          <span id="mossaMigliore" style="display:none;">-</span>
+
+          <div class="candidate-box" style="margin-top: 0; padding-top: 0; border-top: none;">
+            <strong id="titoloCandidate">Mosse candidate Stockfish</strong>
+            <div id="candidateLista" class="candidate-list">-</div>
+          </div>
+        </div>
+
+        <div class="bottoni span-due-colonne">
+          <button id="frecciaIndietroBtn" type="button" class="secondario freccia" title="Mossa indietro" aria-label="Mossa indietro" disabled>←</button>
+          <button id="frecciaAvantiBtn" type="button" class="secondario freccia" title="Mossa avanti" aria-label="Mossa avanti" disabled>→</button>
+          <button id="puzzlePrecedenteBtn" type="button" class="secondario" disabled>Puzzle precedente</button>
+          <button id="prossimoProblemaBtn" type="button">Prossimo problema</button>
+        </div>
+
+        <div class="risolti-box span-due-colonne">
+          <div class="risolti-titolo">Problemi già fatti (clicca per rifare):</div>
+          <div id="listaProblemiFatti" class="risolti-lista">
+            <span class="account-stato">Nessun problema affrontato ancora.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="promoOverlay" class="promo-overlay" role="dialog" aria-modal="true" aria-label="Scegli pezzo di promozione">
+    <div class="promo-box">
+      <div class="promo-titolo">Scegli a cosa promuovere:</div>
+      <div id="promoScelte" class="promo-scelte"></div>
+      <button id="promoAnnullaBtn" type="button" class="secondario">Annulla</button>
+    </div>
+  </div>
+
+  <script>
+    const FEN_INIZIALE = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    const COLONNE = "abcdefgh";
+
+    function rilevaApiBase() {
+      const host = window.location.hostname;
+      if (window.location.protocol === "file:" || host === "127.0.0.1" || host === "localhost") {
+        return "http://127.0.0.1:5000";
+      }
+      return window.location.origin;
+    }
+
+    const PYTHON_API_BASE = rilevaApiBase();
+    const ELO_DEFAULT_RIFERIMENTO = 1200;
+
+    const game = new Chess();
+    let casaSelezionata = null;
+    let mosseLegaliDettaglio = [];
+    let scacchieraGirataProblema = false;
+    let ultimaPosizionePython = null;
+    let bollinoMossa = null;
+    let ultimaPercNero = 50;
+    let ultimaEvalSopra = "-";
+    let haValutazioneAttiva = false;
+
+    let giocatoreCorrente = null;
+    let eloPuzzleCorrente = null;
+    let puzzleRisoltoCorrente = false;
+    let puzzleBloccatoEloCorrente = false;
+    let primaMossaEffettuata = false;
+    let analisiSbloccataNelPuzzle = false;
+    let bloccatoPerMossaSf = false;
+    let timerMossaInizialeSf = null;
+    let pollingAnalisiId = null;
+    let saltoAnimazioneProssimoRender = false;
+    let generazioneValutazione = 0;
+    let generazioneRichiestaPosizione = 0;
+    let richiestaPosizioneInCorso = false;
+
+    let statiPartita = [];
+    let indiceStatoCorrente = 0;
+    let problemiFatti = [];
+
+    const scacchieraEl = document.getElementById("scacchiera");
+    const layerPezziEl = document.getElementById("layerPezzi");
+    const evalSopraEl = document.getElementById("evalSopra");
+    const evalBarEl = document.getElementById("evalBar");
+    const evalNeroEl = document.getElementById("evalNero");
+    const statoTurnoEl = document.getElementById("statoTurno");
+    const logEl = document.getElementById("log");
+    const sitoProblemaEl = document.getElementById("sitoProblema");
+    const analisiStockfishEl = document.getElementById("analisiStockfish");
+    const modalitaMossaEl = document.getElementById("modalitaMossa");
+    const giudizioMossaEl = document.getElementById("giudizioMossa");
+    const evalAttualeEl = document.getElementById("evalAttuale");
+    const profonditaSfEl = document.getElementById("profonditaSf");
+    const mossaMiglioreEl = document.getElementById("mossaMigliore");
+    const titoloCandidateEl = document.getElementById("titoloCandidate");
+    const candidateListaEl = document.getElementById("candidateLista");
+    const eloGiocatoreEl = document.getElementById("eloGiocatore");
+    const eloPuzzleEl = document.getElementById("eloPuzzle");
+    const nomeInputEl = document.getElementById("nomeInput");
+    const passwordInputEl = document.getElementById("passwordInput");
+    const accountStatoEl = document.getElementById("accountStato");
+    const frecciaIndietroBtn = document.getElementById("frecciaIndietroBtn");
+    const frecciaAvantiBtn = document.getElementById("frecciaAvantiBtn");
+    const puzzlePrecedenteBtn = document.getElementById("puzzlePrecedenteBtn");
+    const prossimoProblemaBtn = document.getElementById("prossimoProblemaBtn");
+    const listaProblemiFattiEl = document.getElementById("listaProblemiFatti");
+
+    const diffMinSlider = document.getElementById("diffMinSlider");
+    const diffMaxSlider = document.getElementById("diffMaxSlider");
+    const valoreDiffMinEl = document.getElementById("valoreDiffMin");
+    const valoreDiffMaxEl = document.getElementById("valoreDiffMax");
+    const rangeEloAssolutoEl = document.getElementById("rangeEloAssoluto");
+
+    const promoOverlayEl = document.getElementById("promoOverlay");
+    const promoScelteEl = document.getElementById("promoScelte");
+    const promoAnnullaBtn = document.getElementById("promoAnnullaBtn");
+    let promozioneInCorso = null;
+
+    const celleMap = new Map();
+    const pezziDomMap = new Map();
+    let pezzoIdCounter = 0;
+
+    function formattaDelta(val) {
+      const n = parseInt(val, 10) || 0;
+      return n > 0 ? `+${n}` : String(n);
+    }
+
+    function aggiornaEtichetteFiltroRange() {
+      let dMin = parseInt(diffMinSlider.value, 10);
+      let dMax = parseInt(diffMaxSlider.value, 10);
+      if (dMin > dMax) {
+        const tmp = dMin;
+        dMin = dMax;
+        dMax = tmp;
+      }
+      valoreDiffMinEl.textContent = formattaDelta(dMin);
+      valoreDiffMaxEl.textContent = formattaDelta(dMax);
+
+      const baseElo =
+        giocatoreCorrente && typeof giocatoreCorrente.elo === "number"
+          ? giocatoreCorrente.elo
+          : ELO_DEFAULT_RIFERIMENTO;
+      const absMin = Math.max(0, baseElo + dMin);
+      const absMax = Math.max(absMin, baseElo + dMax);
+      rangeEloAssolutoEl.textContent = `Elo: ${absMin} – ${absMax} (base ${baseElo})`;
+    }
+
+    diffMinSlider.addEventListener("input", aggiornaEtichetteFiltroRange);
+    diffMaxSlider.addEventListener("input", aggiornaEtichetteFiltroRange);
+
+    function cancellaTimerStockfish() {
+      if (timerMossaInizialeSf !== null) {
+        clearTimeout(timerMossaInizialeSf);
+        timerMossaInizialeSf = null;
+      }
+    }
+
+    function fermaPollingAnalisi() {
+      if (pollingAnalisiId !== null) {
+        clearInterval(pollingAnalisiId);
+        pollingAnalisiId = null;
+      }
+    }
+
+    function impostaPercNero(perc) {
+      ultimaPercNero = Math.max(4, Math.min(96, perc));
+      evalNeroEl.style.height = `${ultimaPercNero}%`;
+    }
+
+    function impostaValutazioneSopra(valTesto) {
+      if (valTesto && valTesto !== "-") {
+        ultimaEvalSopra = String(valTesto);
+        evalSopraEl.textContent = ultimaEvalSopra;
+        evalSopraEl.classList.remove("nascosta");
+      } else {
+        ultimaEvalSopra = "-";
+        evalSopraEl.textContent = "-";
+        evalSopraEl.classList.add("nascosta");
+      }
+    }
+
+    function aggiornaEvalBar(cpWhite, evalFormattata = null) {
+      const winBianco = 50 + 50 * ((2 / (1 + Math.exp(-0.00368208 * cpWhite))) - 1);
+      const percNero = 100 - winBianco;
+      haValutazioneAttiva = true;
+      evalBarEl.classList.toggle("invertita", scacchieraGirataProblema);
+      evalBarEl.classList.remove("nascosta");
+      impostaPercNero(percNero);
+      if (evalFormattata !== null && evalFormattata !== undefined && evalFormattata !== "-") {
+        impostaValutazioneSopra(evalFormattata);
+      } else {
+        const pedoni = cpWhite / 100;
+        const segno = pedoni >= 0 ? "+" : "";
+        impostaValutazioneSopra(`${segno}${pedoni.toFixed(2)}`);
+      }
+    }
+
+    function aggiornaDisplayElo() {
+      eloGiocatoreEl.textContent = giocatoreCorrente ? String(giocatoreCorrente.elo) : "-";
+      const mostraEloPuzzle =
+        (primaMossaEffettuata || puzzleRisoltoCorrente) &&
+        eloPuzzleCorrente !== null &&
+        eloPuzzleCorrente !== undefined;
+      eloPuzzleEl.textContent = mostraEloPuzzle ? String(eloPuzzleCorrente) : "?";
+      aggiornaEtichetteFiltroRange();
+    }
+
+    function aggiornaBottoniNavigazione() {
+      frecciaIndietroBtn.disabled = indiceStatoCorrente <= 0 || bloccatoPerMossaSf;
+      frecciaAvantiBtn.disabled =
+        indiceStatoCorrente >= statiPartita.length - 1 || bloccatoPerMossaSf;
+      puzzlePrecedenteBtn.disabled = problemiFatti.length === 0 || bloccatoPerMossaSf;
+    }
+
+    function renderElencoMosse() {
+      logEl.innerHTML = "";
+      const mosse = statiPartita.slice(1).map((s, i) => ({
+        testo: s.mossaLabel,
+        idxStato: i + 1,
+      }));
+
+      if (mosse.length === 0) {
+        const span = document.createElement("span");
+        span.textContent = "Mosse giocate: -";
+        logEl.appendChild(span);
+        return;
+      }
+
+      const prefisso = document.createElement("strong");
+      prefisso.textContent = "Mosse giocate:";
+      logEl.appendChild(prefisso);
+
+      mosse.forEach((m) => {
+        const item = document.createElement("span");
+        item.className = `mossa-item${m.idxStato === indiceStatoCorrente ? " attiva" : ""}`;
+        item.textContent = m.testo;
+        logEl.appendChild(item);
+      });
+    }
+
+    function chiaveProblema(puz) {
+      if (!puz) return "";
+      return puz.id_problema ? String(puz.id_problema) : puz.fen;
+    }
+
+    function renderProblemiFatti() {
+      listaProblemiFattiEl.innerHTML = "";
+      if (problemiFatti.length === 0) {
+        const span = document.createElement("span");
+        span.className = "account-stato";
+        span.textContent = "Nessun problema affrontato ancora.";
+        listaProblemiFattiEl.appendChild(span);
+        return;
+      }
+
+      problemiFatti.forEach((puz, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `chip-puzzle${puz.risolto ? " risolto" : ""}`;
+        const etichettaId = puz.id_problema ? `#${puz.id_problema}` : `Puzzle ${idx + 1}`;
+        const esito = puz.risolto ? "✓" : "·";
+        const eloTesto = puz.elo !== undefined && puz.elo !== null ? `Elo ${puz.elo}` : "Elo ?";
+        btn.textContent = `${etichettaId} ${esito} (${eloTesto})`;
+        btn.addEventListener("click", () => {
+          apriProblemaFatto(puz);
+        });
+        listaProblemiFattiEl.appendChild(btn);
+      });
+    }
+
+    function registraProblemaFatto(posizione, risolto = false) {
+      if (!posizione || !posizione.fen) return;
+      const chiave = chiaveProblema(posizione);
+      const indice = problemiFatti.findIndex((p) => chiaveProblema(p) === chiave);
+
+      if (indice === -1) {
+        problemiFatti.push({ ...posizione, risolto: Boolean(risolto) });
+      } else {
+        problemiFatti[indice] = {
+          ...problemiFatti[indice],
+          ...posizione,
+          risolto: Boolean(problemiFatti[indice].risolto || risolto),
+        };
+      }
+
+      renderProblemiFatti();
+      aggiornaBottoniNavigazione();
+    }
+
+    function apriProblemaFatto(posizione) {
+      if (!posizione || !posizione.fen) return;
+      const recordLocale = problemiFatti.find((p) => chiaveProblema(p) === chiaveProblema(posizione));
+      const giaRisolto = Boolean((recordLocale && recordLocale.risolto) || posizione.risolto);
+      ultimaPosizionePython = { ...posizione, risolto: giaRisolto };
+      eloPuzzleCorrente = posizione.elo ?? null;
+      puzzleRisoltoCorrente = giaRisolto;
+      puzzleBloccatoEloCorrente = true;
+      aggiornaSito(posizione.site);
+      caricaFEN(posizione.fen, { risolto: giaRisolto, bloccatoElo: true, avviaSfDopo1s: true });
+    }
+
+    function configurazioneBollino(classificazione) {
+      switch (classificazione) {
+        case "Mossa migliore":
+          return { classe: "bollino-migliore", simbolo: "★" };
+        case "Mossa buona":
+          return { classe: "bollino-buona", simbolo: "✓" };
+        case "Imprecisione":
+          return { classe: "bollino-imprecisione", simbolo: "?!" };
+        case "Errore":
+          return { classe: "bollino-errore", simbolo: "?" };
+        case "Blunder":
+          return { classe: "bollino-blunder", simbolo: "??" };
+        default:
+          return null;
+      }
+    }
+
+    function etichettaModalita(valeElo) {
+      return valeElo
+        ? "Prima mossa (vale per l'Elo)"
+        : "Analisi (Elo bloccato per questo puzzle)";
+    }
+
+    function renderCandidate(turnoAttuale, lista) {
+      const latoTesto = turnoAttuale === "b" ? "Nero" : "Bianco";
+      titoloCandidateEl.textContent = `Mosse candidate Stockfish — ${latoTesto}`;
+      candidateListaEl.innerHTML = "";
+      if (!Array.isArray(lista) || lista.length === 0) {
+        candidateListaEl.textContent = "-";
+        return;
+      }
+      lista.forEach((item) => {
+        const div = document.createElement("div");
+        div.textContent = `${item.san} (${item.eval})`;
+        candidateListaEl.appendChild(div);
+      });
+    }
+
+    function nascondiAnalisi() {
+      fermaPollingAnalisi();
+      bollinoMossa = null;
+      if (!analisiSbloccataNelPuzzle) {
+        haValutazioneAttiva = false;
+        analisiStockfishEl.classList.add("nascosta");
+        evalBarEl.classList.add("nascosta");
+        evalBarEl.classList.remove("invertita");
+        impostaValutazioneSopra("-");
+      }
+      modalitaMossaEl.textContent = "-";
+      giudizioMossaEl.textContent = "-";
+      evalAttualeEl.textContent = "-";
+      profonditaSfEl.textContent = "";
+      mossaMiglioreEl.textContent = "-";
+      titoloCandidateEl.textContent = "Mosse candidate Stockfish";
+      candidateListaEl.textContent = "-";
+    }
+
+    function mostraAnalisi() {
+      analisiSbloccataNelPuzzle = true;
+      analisiStockfishEl.classList.remove("nascosta");
+    }
+
+    function applicaStatoAnalisi(data, idxTarget) {
+      if (!data) return;
+      const haValutazioneReale =
+        (typeof data.depth === "number" && data.depth > 0) || Boolean(data.completata);
+
+      if (haValutazioneReale && data.valutazione_attuale !== undefined && data.valutazione_attuale !== null) {
+        evalAttualeEl.textContent = data.valutazione_attuale;
+        impostaValutazioneSopra(data.valutazione_attuale);
+      }
+      if (typeof data.depth === "number" && data.depth > 0) {
+        const maxD = data.max_depth ? `/${data.max_depth}` : "";
+        profonditaSfEl.textContent = `(depth ${data.depth}${maxD})`;
+      } else {
+        profonditaSfEl.textContent = "";
+      }
+      if (haValutazioneReale && data.mossa_migliore_san) {
+        mossaMiglioreEl.textContent = data.mossa_migliore_san;
+      }
+      if (haValutazioneReale && Array.isArray(data.mosse_candidate) && data.mosse_candidate.length > 0) {
+        renderCandidate(data.turno_attuale || game.turn(), data.mosse_candidate);
+      }
+      if (haValutazioneReale && typeof data.cp_attuale_white === "number") {
+        aggiornaEvalBar(data.cp_attuale_white, data.valutazione_attuale);
+      }
+      if (statiPartita[idxTarget]) {
+        statiPartita[idxTarget].evalAttuale = evalAttualeEl.textContent;
+        statiPartita[idxTarget].profonditaSf = profonditaSfEl.textContent;
+        statiPartita[idxTarget].mossaMigliore = mossaMiglioreEl.textContent;
+        statiPartita[idxTarget].candidateHtml = candidateListaEl.innerHTML;
+        if (haValutazioneReale) {
+          statiPartita[idxTarget].haValutazioneReale = true;
+          statiPartita[idxTarget].percNero = ultimaPercNero;
+          statiPartita[idxTarget].evalSopra = ultimaEvalSopra;
+          statiPartita[idxTarget].evalInvertita = evalBarEl.classList.contains("invertita");
+        }
+      }
+    }
+
+    function avviaPollingAnalisiPosizione(fenDaAnalizzare, idxTarget) {
+      fermaPollingAnalisi();
+      if (!fenDaAnalizzare) return;
+
+      mostraAnalisi();
+      modalitaMossaEl.textContent = etichettaModalita(false);
+
+      const interroga = async () => {
+        if (game.fen() !== fenDaAnalizzare || indiceStatoCorrente !== idxTarget) {
+          return;
+        }
+        try {
+          const url = new URL(`${PYTHON_API_BASE}/api/stato-analisi`);
+          url.searchParams.set("fen", fenDaAnalizzare);
+          const res = await fetch(url.toString());
+          if (!res.ok) return;
+          const data = await res.json();
+          if (game.fen() !== fenDaAnalizzare || indiceStatoCorrente !== idxTarget) {
+            return;
+          }
+          applicaStatoAnalisi(data, idxTarget);
+          if (data.completata) {
+            fermaPollingAnalisi();
+          }
+        } catch {
+          // Ignora errori transitori di rete durante il polling
+        }
+      };
+
+      interroga();
+      pollingAnalisiId = setInterval(interroga, 1000);
+    }
+
+    function creaStato(fen, mossaLabel = null) {
+      return {
+        fen,
+        mossaLabel,
+        modalita: modalitaMossaEl.textContent,
+        giudizio: giudizioMossaEl.textContent,
+        evalAttuale: evalAttualeEl.textContent,
+        profonditaSf: profonditaSfEl.textContent,
+        mossaMigliore: mossaMiglioreEl.textContent,
+        titoloCandidate: titoloCandidateEl.textContent,
+        candidateHtml: candidateListaEl.innerHTML,
+        haValutazioneReale: haValutazioneAttiva,
+        percNero: ultimaPercNero,
+        evalSopra: ultimaEvalSopra,
+        evalInvertita: scacchieraGirataProblema,
+        bollino: bollinoMossa ? { ...bollinoMossa } : null,
+      };
+    }
+
+    function vaiAStato(nuovoIndice) {
+      if (bloccatoPerMossaSf) return;
+      if (nuovoIndice < 0 || nuovoIndice >= statiPartita.length) return;
+
+      generazioneValutazione++;
+      cancellaTimerStockfish();
+      fermaPollingAnalisi();
+      indiceStatoCorrente = nuovoIndice;
+      const stato = statiPartita[indiceStatoCorrente];
+
+      game.load(stato.fen);
+      casaSelezionata = null;
+      mosseLegaliDettaglio = [];
+      bollinoMossa = stato.bollino ? { ...stato.bollino } : null;
+
+      renderElencoMosse();
+      aggiornaUI();
+      aggiornaBottoniNavigazione();
+
+      if (analisiSbloccataNelPuzzle) {
+        if (stato.haValutazioneReale) {
+          haValutazioneAttiva = true;
+          evalBarEl.classList.toggle("invertita", Boolean(stato.evalInvertita));
+          if (typeof stato.percNero === "number") {
+            impostaPercNero(stato.percNero);
+          }
+          impostaValutazioneSopra(stato.evalSopra || stato.evalAttuale || "-");
+          evalBarEl.classList.remove("nascosta");
+        } else {
+          evalBarEl.classList.toggle("invertita", scacchieraGirataProblema);
+        }
+        evalAttualeEl.textContent = stato.evalAttuale || "-";
+        profonditaSfEl.textContent = stato.profonditaSf || "";
+        mossaMiglioreEl.textContent = stato.mossaMigliore || "-";
+        titoloCandidateEl.textContent = stato.titoloCandidate || "Mosse candidate Stockfish";
+        candidateListaEl.innerHTML = stato.candidateHtml || "-";
+        avviaPollingAnalisiPosizione(stato.fen, indiceStatoCorrente);
+      }
+    }
+
+    function mossaIndietro() {
+      if (indiceStatoCorrente <= 0 || bloccatoPerMossaSf) return;
+      vaiAStato(indiceStatoCorrente - 1);
+    }
+
+    function mossaAvanti() {
+      if (indiceStatoCorrente >= statiPartita.length - 1 || bloccatoPerMossaSf) return;
+      vaiAStato(indiceStatoCorrente + 1);
+    }
+
+    function rcToCasa(r, c, girata = scacchieraGirataProblema) {
+      const rigaScacchiera = girata ? 7 - r : r;
+      const colScacchiera = girata ? 7 - c : c;
+      return `${COLONNE[colScacchiera]}${8 - rigaScacchiera}`;
+    }
+
+    function casaToBoardRC(casa) {
+      const col = COLONNE.indexOf(casa[0]);
+      const rigaBoard = 8 - parseInt(casa[1], 10);
+      return { r: rigaBoard, c: col };
+    }
+
+    function casaToVisualRC(casa, girata = scacchieraGirataProblema) {
+      const { r: boardR, c: boardC } = casaToBoardRC(casa);
+      return {
+        vr: girata ? 7 - boardR : boardR,
+        vc: girata ? 7 - boardC : boardC,
+      };
+    }
+
+    function aggiornaSito(site) {
+      sitoProblemaEl.textContent = "Sito: ";
+      if (!site) {
+        sitoProblemaEl.append("-");
+        return;
+      }
+      if (typeof site === "string" && (site.startsWith("http://") || site.startsWith("https://"))) {
+        const link = document.createElement("a");
+        link.href = site;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = site;
+        sitoProblemaEl.appendChild(link);
+      } else {
+        sitoProblemaEl.append(String(site));
+      }
+    }
+
+    function formattaEtichettaMossa(mossa, numeroMossa) {
+      const separatore = mossa.color === "w" ? "." : "...";
+      return `${numeroMossa}${separatore} ${mossa.san}`;
+    }
+
+    async function inviaCredenziali(endpoint) {
+      const nome = nomeInputEl.value.trim();
+      const password = passwordInputEl.value.trim();
+
+      if (!nome || !password) {
+        accountStatoEl.textContent = "Inserisci nome e password.";
+        return;
+      }
+
+      try {
+        const res = await fetch(`${PYTHON_API_BASE}${endpoint}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nome, password }),
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          accountStatoEl.textContent = data.errore || "Operazione non riuscita.";
+          return;
+        }
+
+        giocatoreCorrente = {
+          nome: data.nome,
+          elo: data.elo,
+          mosse_valutate: data.mosse_valutate ?? 0,
+        };
+        aggiornaDisplayElo();
+        accountStatoEl.textContent = `${data.messaggio} Utente: ${data.nome} (Elo ${data.elo})`;
+      } catch (err) {
+        accountStatoEl.textContent = `Errore connessione: ${err.message}`;
+      }
+    }
+
+    function pianificaMossaInizialeStockfish() {
+      cancellaTimerStockfish();
+      bloccatoPerMossaSf = true;
+      aggiornaBottoniNavigazione();
+
+      timerMossaInizialeSf = setTimeout(async () => {
+        timerMossaInizialeSf = null;
+        try {
+          const fenCorrente = game.fen();
+          const numeroMossa = fenCorrente.split(" ")[5];
+          const res = await fetch(`${PYTHON_API_BASE}/api/mossa-iniziale-stockfish`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fen: fenCorrente }),
+          });
+          const data = await res.json();
+          if (res.ok && data.fen_dopo) {
+            const coloreSf = game.turn();
+            game.load(data.fen_dopo);
+            if (data.mossa_san) {
+              const sep = coloreSf === "w" ? "." : "...";
+              const labelSf = `${numeroMossa}${sep} ${data.mossa_san}`;
+              statiPartita = statiPartita.slice(0, indiceStatoCorrente + 1);
+              statiPartita.push(creaStato(data.fen_dopo, labelSf));
+              indiceStatoCorrente = statiPartita.length - 1;
+              renderElencoMosse();
+            }
+          }
+        } catch {
+          // Ignora errori temporanei
+        } finally {
+          bloccatoPerMossaSf = false;
+          aggiornaUI();
+          aggiornaBottoniNavigazione();
+        }
+      }, 300);
+    }
+
+    async function valutaMossaConPython(fenPrima, mossa, isPrimaMossa, valeElo, idxNuovoStato, genRichiesta) {
+      cancellaTimerStockfish();
+      fermaPollingAnalisi();
+      bollinoMossa = null;
+      mostraAnalisi();
+      modalitaMossaEl.textContent = etichettaModalita(valeElo);
+      giudizioMossaEl.textContent = "Analisi Stockfish...";
+      profonditaSfEl.textContent = "";
+      const mossaUci = `${mossa.from}${mossa.to}${mossa.promotion ? mossa.promotion : ""}`;
+
+      try {
+        const res = await fetch(`${PYTHON_API_BASE}/api/valuta-mossa`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fen: fenPrima,
+            mossa: mossaUci,
+            nome_giocatore: giocatoreCorrente ? giocatoreCorrente.nome : null,
+            elo_puzzle: eloPuzzleCorrente,
+            id_problema: ultimaPosizionePython ? ultimaPosizionePython.id_problema : null,
+            chiave_problema: chiaveProblema(ultimaPosizionePython),
+            is_prima_mossa: isPrimaMossa && valeElo,
+            gioca_risposta_sf: false,
+          }),
+        });
+        const data = await res.json();
+
+        const richiestaAncoraAttuale =
+          genRichiesta === generazioneValutazione &&
+          indiceStatoCorrente === idxNuovoStato &&
+          game.fen() === data.fen_dopo_mossa;
+
+        if (!res.ok) {
+          if (richiestaAncoraAttuale) {
+            giudizioMossaEl.textContent = `Errore: ${data.errore || res.status}`;
+            evalAttualeEl.textContent = "-";
+          }
+          return;
+        }
+
+        if (data.nuovo_elo_puzzle !== null && data.nuovo_elo_puzzle !== undefined) {
+          eloPuzzleCorrente = data.nuovo_elo_puzzle;
+          if (ultimaPosizionePython) {
+            ultimaPosizionePython.elo = data.nuovo_elo_puzzle;
+          }
+        }
+
+        const risoltoAdesso = Boolean(valeElo && isPrimaMossa && data.puzzle_risolto);
+        if (risoltoAdesso) {
+          puzzleRisoltoCorrente = true;
+        }
+        if (ultimaPosizionePython) {
+          registraProblemaFatto(ultimaPosizionePython, risoltoAdesso);
+        }
+
+        if (
+          data.elo_aggiornato &&
+          data.nuovo_elo_giocatore !== null &&
+          data.nuovo_elo_giocatore !== undefined &&
+          giocatoreCorrente
+        ) {
+          giocatoreCorrente.elo = data.nuovo_elo_giocatore;
+          if (data.mosse_valutate !== null && data.mosse_valutate !== undefined) {
+            giocatoreCorrente.mosse_valutate = data.mosse_valutate;
+          }
+        }
+
+        puzzleBloccatoEloCorrente = true;
+        aggiornaDisplayElo();
+
+        if (!richiestaAncoraAttuale) {
+          return;
+        }
+
+        giudizioMossaEl.textContent = data.classificazione;
+        evalAttualeEl.textContent = data.valutazione_attuale ?? "-";
+        mossaMiglioreEl.textContent = data.mossa_migliore_san;
+        renderCandidate(data.turno_attuale, data.mosse_candidate);
+
+        if (typeof data.cp_attuale_white === "number") {
+          aggiornaEvalBar(data.cp_attuale_white, data.valutazione_attuale);
+        }
+
+        const pezzoSullaCasa = game.get(mossa.to);
+        const cfg = configurazioneBollino(data.classificazione);
+        if (cfg && pezzoSullaCasa) {
+          bollinoMossa = {
+            casa: mossa.to,
+            classe: cfg.classe,
+            simbolo: cfg.simbolo,
+          };
+        } else {
+          bollinoMossa = null;
+        }
+
+        if (statiPartita[idxNuovoStato]) {
+          statiPartita[idxNuovoStato].modalita = modalitaMossaEl.textContent;
+          statiPartita[idxNuovoStato].giudizio = giudizioMossaEl.textContent;
+          statiPartita[idxNuovoStato].evalAttuale = evalAttualeEl.textContent;
+          statiPartita[idxNuovoStato].profonditaSf = profonditaSfEl.textContent;
+          statiPartita[idxNuovoStato].mossaMigliore = mossaMiglioreEl.textContent;
+          statiPartita[idxNuovoStato].titoloCandidate = titoloCandidateEl.textContent;
+          statiPartita[idxNuovoStato].candidateHtml = candidateListaEl.innerHTML;
+          statiPartita[idxNuovoStato].haValutazioneReale = haValutazioneAttiva;
+          statiPartita[idxNuovoStato].percNero = ultimaPercNero;
+          statiPartita[idxNuovoStato].evalSopra = ultimaEvalSopra;
+          statiPartita[idxNuovoStato].evalInvertita = evalBarEl.classList.contains("invertita");
+          statiPartita[idxNuovoStato].bollino = bollinoMossa ? { ...bollinoMossa } : null;
+        }
+
+        aggiornaUI();
+        avviaPollingAnalisiPosizione(data.fen_dopo_mossa, idxNuovoStato);
+      } catch (err) {
+        if (genRichiesta === generazioneValutazione && indiceStatoCorrente === idxNuovoStato) {
+          giudizioMossaEl.textContent = `Errore connessione: ${err.message}`;
+          evalAttualeEl.textContent = "-";
+        }
+      } finally {
+        aggiornaUI();
+        aggiornaBottoniNavigazione();
+      }
+    }
+
+    function chiudiSelettorePromozione(annullaSelezione = false) {
+      promoOverlayEl.classList.remove("attiva");
+      promoScelteEl.innerHTML = "";
+      promozioneInCorso = null;
+      if (annullaSelezione) {
+        casaSelezionata = null;
+        mosseLegaliDettaglio = [];
+        aggiornaUI();
+      }
+    }
+
+    promoAnnullaBtn.addEventListener("click", () => {
+      chiudiSelettorePromozione(true);
+    });
+
+    promoOverlayEl.addEventListener("click", (e) => {
+      if (e.target === promoOverlayEl) {
+        chiudiSelettorePromozione(true);
+      }
+    });
+
+    function completaMossaEseguita(fenPrima, numeroMossa, isPrimaMossa, valeElo, mossa) {
+      casaSelezionata = null;
+      mosseLegaliDettaglio = [];
+      bollinoMossa = null;
+
+      generazioneValutazione++;
+      const genCorrente = generazioneValutazione;
+      if (ultimaPosizionePython) {
+        registraProblemaFatto(ultimaPosizionePython, false);
+      }
+      statiPartita = statiPartita.slice(0, indiceStatoCorrente + 1);
+      const labelMossa = formattaEtichettaMossa(mossa, numeroMossa);
+      statiPartita.push(creaStato(game.fen(), labelMossa));
+      indiceStatoCorrente = statiPartita.length - 1;
+      primaMossaEffettuata = true;
+      renderElencoMosse();
+      aggiornaUI();
+      aggiornaBottoniNavigazione();
+      valutaMossaConPython(fenPrima, mossa, isPrimaMossa, valeElo, indiceStatoCorrente, genCorrente);
+    }
+
+    function apriSelettorePromozione(from, to, mossePromozione, contesto) {
+      chiudiSelettorePromozione(false);
+      promozioneInCorso = { from, to, ...contesto };
+
+      const ordinePezzi = [
+        { code: "q", nome: "Regina" },
+        { code: "r", nome: "Torre" },
+        { code: "b", nome: "Alfiere" },
+        { code: "n", nome: "Cavallo" },
+      ];
+      const prefissoColore = contesto.coloreTurno === "w" ? "W" : "B";
+
+      ordinePezzi.forEach((p) => {
+        const esiste = mossePromozione.some((m) => m.promotion === p.code);
+        if (!esiste) return;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "promo-btn";
+        btn.title = p.nome;
+        btn.setAttribute("aria-label", p.nome);
+
+        const img = document.createElement("img");
+        img.src = `ChessPieces/${prefissoColore}${p.code.toUpperCase()}.svg`;
+        img.alt = p.nome;
+        btn.appendChild(img);
+
+        btn.addEventListener("click", () => {
+          const datiPromo = promozioneInCorso;
+          chiudiSelettorePromozione(false);
+          if (!datiPromo) return;
+          const mossa = game.move({
+            from: datiPromo.from,
+            to: datiPromo.to,
+            promotion: p.code,
+          });
+          if (mossa) {
+            completaMossaEseguita(
+              datiPromo.fenPrima,
+              datiPromo.numeroMossa,
+              datiPromo.isPrimaMossa,
+              datiPromo.valeElo,
+              mossa
+            );
+          }
+        });
+
+        promoScelteEl.appendChild(btn);
+      });
+
+      promoOverlayEl.classList.add("attiva");
+    }
+
+    function eseguiMossa(from, to) {
+      if (bloccatoPerMossaSf || promozioneInCorso) return null;
+
+      const fenPrima = game.fen();
+      const numeroMossa = fenPrima.split(" ")[5];
+      const coloreTurno = game.turn();
+      const isPrimaMossa = !primaMossaEffettuata;
+      const valeElo = isPrimaMossa && !puzzleBloccatoEloCorrente && !puzzleRisoltoCorrente;
+
+      const mosseCorrispondenti = game
+        .moves({ square: from, verbose: true })
+        .filter((m) => m.to === to);
+
+      if (mosseCorrispondenti.length === 0) {
+        return null;
+      }
+
+      const mossePromozione = mosseCorrispondenti.filter((m) => Boolean(m.promotion));
+      if (mossePromozione.length > 0) {
+        apriSelettorePromozione(from, to, mossePromozione, {
+          fenPrima,
+          numeroMossa,
+          coloreTurno,
+          isPrimaMossa,
+          valeElo,
+        });
+        return { pendingPromotion: true };
+      }
+
+      const mossa = game.move({
+        from,
+        to,
+      });
+
+      if (mossa) {
+        completaMossaEseguita(fenPrima, numeroMossa, isPrimaMossa, valeElo, mossa);
+        return mossa;
+      }
+      return null;
+    }
+
+    function caricaFEN(fenStringa, opzioni = {}) {
+      generazioneValutazione++;
+      cancellaTimerStockfish();
+      fermaPollingAnalisi();
+      const ok = game.load(fenStringa.trim());
+      if (!ok) {
+        logEl.textContent = "FEN non valido o posizione illegale.";
+        return false;
+      }
+      scacchieraGirataProblema = game.turn() === "w";
+      saltoAnimazioneProssimoRender = true;
+      casaSelezionata = null;
+      mosseLegaliDettaglio = [];
+      primaMossaEffettuata = false;
+      analisiSbloccataNelPuzzle = false;
+      haValutazioneAttiva = false;
+      bloccatoPerMossaSf = false;
+      puzzleRisoltoCorrente = Boolean(opzioni.risolto);
+      puzzleBloccatoEloCorrente = Boolean(opzioni.bloccatoElo || opzioni.risolto);
+      evalBarEl.classList.add("nascosta");
+      evalBarEl.classList.toggle("invertita", scacchieraGirataProblema);
+      impostaValutazioneSopra("-");
+      impostaPercNero(50);
+      analisiStockfishEl.classList.add("nascosta");
+      nascondiAnalisi();
+      statiPartita = [creaStato(game.fen(), null)];
+      indiceStatoCorrente = 0;
+      renderElencoMosse();
+      aggiornaDisplayElo();
+      aggiornaUI();
+      aggiornaBottoniNavigazione();
+
+      if (opzioni.avviaSfDopo1s) {
+        pianificaMossaInizialeStockfish();
+      }
+      return true;
+    }
+
+    function riceviIstruzionePython(istruzione) {
+      if (!istruzione || typeof istruzione !== "object") return;
+
+      if (istruzione.reset) {
+        eloPuzzleCorrente = null;
+        aggiornaSito(null);
+        caricaFEN(FEN_INIZIALE, { risolto: false, bloccatoElo: false, avviaSfDopo1s: false });
+        return;
+      }
+
+      if (istruzione.fen) {
+        const giaFatto = problemiFatti.find((p) => chiaveProblema(p) === chiaveProblema(istruzione));
+        const giaRisolto = Boolean(giaFatto && giaFatto.risolto);
+        const giaAffrontato = Boolean(giaFatto);
+        ultimaPosizionePython = { ...istruzione, risolto: giaRisolto };
+        eloPuzzleCorrente = istruzione.elo ?? null;
+        aggiornaSito(istruzione.site);
+        caricaFEN(istruzione.fen, {
+          risolto: giaRisolto,
+          bloccatoElo: giaAffrontato || giaRisolto,
+          avviaSfDopo1s: true,
+        });
+      }
+    }
+
+    async function richiediPosizionePython(parametri = {}) {
+      if (richiestaPosizioneInCorso && !parametri.forza) {
+        return null;
+      }
+
+      const gen = ++generazioneRichiestaPosizione;
+      richiestaPosizioneInCorso = true;
+      if (prossimoProblemaBtn) prossimoProblemaBtn.disabled = true;
+
+      try {
+        const url = new URL(`${PYTHON_API_BASE}/api/posizione`);
+        if (parametri.id) url.searchParams.set("id", parametri.id);
+        if (parametri.elo !== undefined && parametri.elo !== null) {
+          url.searchParams.set("elo", String(parametri.elo));
+        }
+
+        const baseElo =
+          giocatoreCorrente && typeof giocatoreCorrente.elo === "number"
+            ? giocatoreCorrente.elo
+            : ELO_DEFAULT_RIFERIMENTO;
+        let dMin = parseInt(diffMinSlider.value, 10);
+        let dMax = parseInt(diffMaxSlider.value, 10);
+        if (dMin > dMax) {
+          const tmp = dMin;
+          dMin = dMax;
+          dMax = tmp;
+        }
+
+        url.searchParams.set("elo_rif", String(parametri.elo_rif ?? baseElo));
+        url.searchParams.set("diff_min", String(parametri.diff_min ?? dMin));
+        url.searchParams.set("diff_max", String(parametri.diff_max ?? dMax));
+
+        const res = await fetch(url.toString());
+        const data = await res.json();
+
+        if (gen !== generazioneRichiestaPosizione) {
+          return null;
+        }
+
+        if (!res.ok) {
+          logEl.textContent = `Errore Python: ${data.errore || res.status}`;
+          return null;
+        }
+
+        riceviIstruzionePython({ type: "load_fen", ...data });
+        return data;
+      } catch (err) {
+        if (gen === generazioneRichiestaPosizione) {
+          logEl.textContent = `Impossibile contattare Python (${PYTHON_API_BASE}): ${err.message}`;
+        }
+        return null;
+      } finally {
+        if (gen === generazioneRichiestaPosizione) {
+          richiestaPosizioneInCorso = false;
+          if (prossimoProblemaBtn) prossimoProblemaBtn.disabled = false;
+        }
+      }
+    }
+
+    window.riceviIstruzionePython = riceviIstruzionePython;
+    window.richiediPosizionePython = richiediPosizionePython;
+
+    function selezionaCasa(casa) {
+      if (bloccatoPerMossaSf) return;
+
+      const mosseDaQui = game.moves({ square: casa, verbose: true });
+      const destinazioniLegali = mosseLegaliDettaglio.map((m) => m.to);
+
+      if (casaSelezionata && destinazioniLegali.includes(casa)) {
+        const mossa = eseguiMossa(casaSelezionata, casa);
+        if (mossa) return;
+      }
+
+      const pezzo = game.get(casa);
+      if (pezzo && pezzo.color === game.turn() && mosseDaQui.length > 0) {
+        casaSelezionata = casa;
+        mosseLegaliDettaglio = mosseDaQui;
+      } else {
+        casaSelezionata = null;
+        mosseLegaliDettaglio = [];
+      }
+      aggiornaUI();
+    }
+
+    function inizializzaGrigliaScacchiera() {
+      scacchieraEl.innerHTML = "";
+      celleMap.clear();
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const cella = document.createElement("div");
+          const èChiara = (r + c) % 2 === 0;
+          cella.className = `cella ${èChiara ? "chiara" : "scura"}`;
+
+          const coordRiga = document.createElement("span");
+          coordRiga.className = "coord-riga";
+          cella.appendChild(coordRiga);
+
+          const coordCol = document.createElement("span");
+          coordCol.className = "coord-colonna";
+          cella.appendChild(coordCol);
+
+          const badge = document.createElement("span");
+          badge.className = "bollino-mossa";
+          badge.style.display = "none";
+          cella.appendChild(badge);
+
+          cella.addEventListener("dragover", (e) => e.preventDefault());
+          cella.addEventListener("drop", (e) => {
+            e.preventDefault();
+            if (bloccatoPerMossaSf) return;
+            const casa = cella.dataset.casa;
+            const origine = e.dataTransfer.getData("text/plain") || casaSelezionata;
+            if (!origine || !casa) return;
+            const mossa = eseguiMossa(origine, casa);
+            if (!mossa) {
+              logEl.textContent = `Mossa illegale (${origine} -> ${casa}).`;
+              aggiornaUI();
+            }
+          });
+
+          cella.addEventListener("click", () => {
+            if (cella.dataset.casa) {
+              selezionaCasa(cella.dataset.casa);
+            }
+          });
+
+          scacchieraEl.appendChild(cella);
+          celleMap.set(`${r}-${c}`, { cella, coordRiga, coordCol, badge });
+        }
+      }
+    }
+
+    function aggiornaPezziFluidi(board, girata, senzaAnimazione) {
+      const pezziAttesi = [];
+      for (let boardR = 0; boardR < 8; boardR++) {
+        for (let boardC = 0; boardC < 8; boardC++) {
+          const p = board[boardR][boardC];
+          if (p) {
+            const casa = `${COLONNE[boardC]}${8 - boardR}`;
+            const { vr, vc } = casaToVisualRC(casa, girata);
+            pezziAttesi.push({
+              casa,
+              codice: `${p.color.toUpperCase()}${p.type.toUpperCase()}`,
+              vr,
+              vc,
+            });
+          }
+        }
+      }
+
+      if (senzaAnimazione) {
+        layerPezziEl.innerHTML = "";
+        pezziDomMap.clear();
+        pezziAttesi.forEach((item) => {
+          const el = document.createElement("div");
+          el.className = "pezzo-fluido senza-animazione";
+          el.dataset.casa = item.casa;
+          el.draggable = true;
+          el.style.transform = `translate(${item.vc * 100}%, ${item.vr * 100}%)`;
+
+          const img = document.createElement("img");
+          img.src = `ChessPieces/${item.codice}.svg`;
+          img.alt = `${item.codice}.svg`;
+          el.appendChild(img);
+
+          el.addEventListener("dragstart", (e) => {
+            if (bloccatoPerMossaSf) return;
+            const casaOrigine = el.dataset.casa;
+            casaSelezionata = casaOrigine;
+            mosseLegaliDettaglio = game.moves({ square: casaOrigine, verbose: true });
+            e.dataTransfer.setData("text/plain", casaOrigine);
+            aggiornaUI();
+          });
+
+          el.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (el.dataset.casa) {
+              selezionaCasa(el.dataset.casa);
+            }
+          });
+
+          layerPezziEl.appendChild(el);
+          pezziDomMap.set(`p_${++pezzoIdCounter}`, {
+            el,
+            img,
+            codice: item.codice,
+            casa: item.casa,
+            vr: item.vr,
+            vc: item.vc,
+            usato: true,
+          });
+        });
+        return;
+      }
+
+      const entries = Array.from(pezziDomMap.values());
+      entries.forEach((entry) => {
+        entry.usato = false;
+        entry.el.classList.remove("senza-animazione");
+      });
+
+      pezziAttesi.forEach((item) => {
+        const match = entries.find(
+          (e) => !e.usato && e.codice === item.codice && e.casa === item.casa
+        );
+        if (match) {
+          match.usato = true;
+          match.vr = item.vr;
+          match.vc = item.vc;
+          match.el.dataset.casa = item.casa;
+          match.el.style.transform = `translate(${item.vc * 100}%, ${item.vr * 100}%)`;
+          item.abbinato = true;
+        }
+      });
+
+      pezziAttesi.forEach((item) => {
+        if (item.abbinato) return;
+        let migliore = null;
+        let minDist = Infinity;
+        entries.forEach((e) => {
+          if (e.usato || e.codice !== item.codice) return;
+          const dist = Math.abs(e.vr - item.vr) + Math.abs(e.vc - item.vc);
+          if (dist < minDist) {
+            minDist = dist;
+            migliore = e;
+          }
+        });
+        if (migliore) {
+          migliore.usato = true;
+          migliore.casa = item.casa;
+          migliore.vr = item.vr;
+          migliore.vc = item.vc;
+          migliore.el.dataset.casa = item.casa;
+          migliore.el.style.transform = `translate(${item.vc * 100}%, ${item.vr * 100}%)`;
+          item.abbinato = true;
+        }
+      });
+
+      for (const [key, entry] of pezziDomMap.entries()) {
+        if (!entry.usato) {
+          entry.el.remove();
+          pezziDomMap.delete(key);
+        }
+      }
+
+      pezziAttesi.forEach((item) => {
+        if (item.abbinato) return;
+        const el = document.createElement("div");
+        el.className = "pezzo-fluido senza-animazione";
+        el.dataset.casa = item.casa;
+        el.draggable = true;
+        el.style.transform = `translate(${item.vc * 100}%, ${item.vr * 100}%)`;
+
+        const img = document.createElement("img");
+        img.src = `ChessPieces/${item.codice}.svg`;
+        img.alt = `${item.codice}.svg`;
+        el.appendChild(img);
+
+        el.addEventListener("dragstart", (e) => {
+          if (bloccatoPerMossaSf) return;
+          const casaOrigine = el.dataset.casa;
+          casaSelezionata = casaOrigine;
+          mosseLegaliDettaglio = game.moves({ square: casaOrigine, verbose: true });
+          e.dataTransfer.setData("text/plain", casaOrigine);
+          aggiornaUI();
+        });
+
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (el.dataset.casa) {
+            selezionaCasa(el.dataset.casa);
+          }
+        });
+
+        layerPezziEl.appendChild(el);
+        pezziDomMap.set(`p_${++pezzoIdCounter}`, {
+          el,
+          img,
+          codice: item.codice,
+          casa: item.casa,
+          vr: item.vr,
+          vc: item.vc,
+          usato: true,
+        });
+      });
+    }
+
+    function aggiornaUI() {
+      const girata = scacchieraGirataProblema;
+      const turnoTesto = game.turn() === "w" ? "Bianco" : "Nero";
+      let statoExtra = "";
+      if (game.in_checkmate()) statoExtra = " — Scacco matto!";
+      else if (game.in_draw()) statoExtra = " — Patta!";
+      else if (game.in_check()) statoExtra = " — Scacco!";
+
+      statoTurnoEl.textContent = `Turno: ${turnoTesto}${statoExtra}`;
+
+      const board = game.board();
+      let casaReInScacco = null;
+      if (game.in_check()) {
+        const turnoAttuale = game.turn();
+        for (let bR = 0; bR < 8; bR++) {
+          for (let bC = 0; bC < 8; bC++) {
+            const p = board[bR][bC];
+            if (p && p.type === "k" && p.color === turnoAttuale) {
+              casaReInScacco = `${COLONNE[bC]}${8 - bR}`;
+              break;
+            }
+          }
+          if (casaReInScacco) break;
+        }
+      }
+
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const casa = rcToCasa(r, c, girata);
+          const { r: boardR, c: boardC } = casaToBoardRC(casa);
+          const entry = celleMap.get(`${r}-${c}`);
+          if (!entry) continue;
+
+          const { cella, coordRiga, coordCol, badge } = entry;
+          const èChiara = (boardR + boardC) % 2 === 0;
+          cella.className = `cella ${èChiara ? "chiara" : "scura"}`;
+          cella.dataset.casa = casa;
+
+          if (c === 0) {
+            coordRiga.textContent = casa[1];
+            coordRiga.style.display = "";
+          } else {
+            coordRiga.style.display = "none";
+          }
+
+          if (r === 7) {
+            coordCol.textContent = casa[0];
+            coordCol.style.display = "";
+          } else {
+            coordCol.style.display = "none";
+          }
+
+          if (casa === casaReInScacco) {
+            cella.classList.add("in-scacco-re");
+          }
+
+          if (casa === casaSelezionata) {
+            cella.classList.add("selezionata");
+          }
+
+          const mossaVersoQui = mosseLegaliDettaglio.find((m) => m.to === casa);
+          if (mossaVersoQui) {
+            const èCattura =
+              mossaVersoQui.flags.includes("c") || mossaVersoQui.flags.includes("e");
+            cella.classList.add(èCattura ? "cattura-legale" : "mossa-legale");
+          }
+
+          const pezzoPresente = Boolean(board[boardR][boardC]);
+          if (bollinoMossa && bollinoMossa.casa === casa && pezzoPresente) {
+            badge.className = `bollino-mossa ${bollinoMossa.classe}`;
+            badge.textContent = bollinoMossa.simbolo;
+            badge.style.display = "flex";
+          } else {
+            badge.style.display = "none";
+          }
+        }
+      }
+
+      aggiornaPezziFluidi(board, girata, saltoAnimazioneProssimoRender);
+      saltoAnimazioneProssimoRender = false;
+    }
+
+    prossimoProblemaBtn.addEventListener("click", () => {
+      richiediPosizionePython();
+    });
+
+    frecciaIndietroBtn.addEventListener("click", () => {
+      mossaIndietro();
+    });
+
+    frecciaAvantiBtn.addEventListener("click", () => {
+      mossaAvanti();
+    });
+
+    puzzlePrecedenteBtn.addEventListener("click", () => {
+      if (problemiFatti.length > 0) {
+        apriProblemaFatto(problemiFatti[problemiFatti.length - 1]);
+      }
+    });
+
+    document.getElementById("loginBtn").addEventListener("click", () => {
+      inviaCredenziali("/api/login");
+    });
+
+    document.getElementById("registratiBtn").addEventListener("click", () => {
+      inviaCredenziali("/api/registrati");
+    });
+
+    inizializzaGrigliaScacchiera();
+    aggiornaDisplayElo();
+    aggiornaBottoniNavigazione();
+    richiediPosizionePython();
+  </script>
+</body>
+</html>

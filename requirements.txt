@@ -1,0 +1,4 @@
+chess
+Flask
+flask-cors
+gunicorn
