@@ -11,10 +11,20 @@ import chess.engine
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
+try:
+    import psycopg2
+    from psycopg2.extras import RealDictCursor
+except ImportError:  # Permette l'esecuzione locale su SQLite se psycopg2 non è installato
+    psycopg2 = None
+    RealDictCursor = None
+
 BASE_DIR = Path(__file__).resolve().parent
 DB_POSIZIONI_PATH = BASE_DIR / "posizioni_statiche.sqlite"
 DB_STATISTICHE_PATH = BASE_DIR / "statistiche_posizioni.sqlite"
 DB_GIOCATORI_PATH = BASE_DIR / "giocatori.sqlite"
+DATABASE_URL = (os.environ.get("DATABASE_URL") or "").strip()
+USA_POSTGRES = bool(DATABASE_URL)
+
 STOCKFISH_PATH = (
     os.environ.get("STOCKFISH_PATH")
     or shutil.which("stockfish")
@@ -46,6 +56,15 @@ def serve_chess_pieces(filename: str):
     return send_from_directory(BASE_DIR / "ChessPieces", filename)
 
 
+def _ph(n: int = 1) -> str:
+    tok = "%s" if USA_POSTGRES else "?"
+    return ", ".join(tok for _ in range(n))
+
+
+def _q(sql: str) -> str:
+    return sql.replace("?", "%s") if USA_POSTGRES else sql
+
+
 def get_conn_posizioni() -> sqlite3.Connection:
     uri = f"{DB_POSIZIONI_PATH.resolve().as_uri()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
@@ -53,13 +72,25 @@ def get_conn_posizioni() -> sqlite3.Connection:
     return conn
 
 
-def get_conn_statistiche() -> sqlite3.Connection:
+def get_conn_pg():
+    if psycopg2 is None:
+        raise RuntimeError(
+            "DATABASE_URL è impostata ma psycopg2 non è installato. Aggiungi 'psycopg2-binary' a requirements.txt."
+        )
+    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+
+
+def get_conn_statistiche():
+    if USA_POSTGRES:
+        return get_conn_pg()
     conn = sqlite3.connect(str(DB_STATISTICHE_PATH))
     conn.row_factory = sqlite3.Row
     return conn
 
 
-def get_conn_giocatori() -> sqlite3.Connection:
+def get_conn_giocatori():
+    if USA_POSTGRES:
+        return get_conn_pg()
     conn = sqlite3.connect(str(DB_GIOCATORI_PATH))
     conn.row_factory = sqlite3.Row
     return conn
@@ -68,17 +99,31 @@ def get_conn_giocatori() -> sqlite3.Connection:
 def init_db_statistiche() -> None:
     conn = get_conn_statistiche()
     try:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS statistiche_posizioni (
-                id_problema TEXT PRIMARY KEY,
-                elo INTEGER NOT NULL DEFAULT 1500,
-                attempts INTEGER NOT NULL DEFAULT 0,
-                successes INTEGER NOT NULL DEFAULT 0,
-                somma_elo_giocatori INTEGER NOT NULL DEFAULT 0
+        if USA_POSTGRES:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS statistiche_posizioni (
+                        id_problema TEXT PRIMARY KEY,
+                        elo INTEGER NOT NULL DEFAULT 1500,
+                        attempts INTEGER NOT NULL DEFAULT 0,
+                        successes INTEGER NOT NULL DEFAULT 0,
+                        somma_elo_giocatori INTEGER NOT NULL DEFAULT 0
+                    )
+                    """
+                )
+        else:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS statistiche_posizioni (
+                    id_problema TEXT PRIMARY KEY,
+                    elo INTEGER NOT NULL DEFAULT 1500,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    successes INTEGER NOT NULL DEFAULT 0,
+                    somma_elo_giocatori INTEGER NOT NULL DEFAULT 0
+                )
+                """
             )
-            """
-        )
         conn.commit()
     finally:
         conn.close()
@@ -87,38 +132,94 @@ def init_db_statistiche() -> None:
 def init_db_giocatori() -> None:
     conn = get_conn_giocatori()
     try:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS giocatori (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                nome TEXT NOT NULL UNIQUE,
-                password TEXT NOT NULL,
-                elo INTEGER NOT NULL DEFAULT 1200,
-                mosse_valutate INTEGER NOT NULL DEFAULT 0
-            )
-            """
-        )
-        colonne = [
-            row["name"] for row in conn.execute("PRAGMA table_info(giocatori)").fetchall()
-        ]
-        if "mosse_valutate" not in colonne:
+        if USA_POSTGRES:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS giocatori (
+                        id SERIAL PRIMARY KEY,
+                        nome TEXT NOT NULL UNIQUE,
+                        password TEXT NOT NULL,
+                        elo INTEGER NOT NULL DEFAULT 1200,
+                        mosse_valutate INTEGER NOT NULL DEFAULT 0
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    ALTER TABLE giocatori
+                    ADD COLUMN IF NOT EXISTS mosse_valutate INTEGER NOT NULL DEFAULT 0
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS problemi_giocatore (
+                        nome_giocatore TEXT NOT NULL,
+                        chiave_problema TEXT NOT NULL,
+                        risolto INTEGER NOT NULL DEFAULT 0,
+                        PRIMARY KEY (nome_giocatore, chiave_problema)
+                    )
+                    """
+                )
+        else:
             conn.execute(
-                "ALTER TABLE giocatori ADD COLUMN mosse_valutate INTEGER NOT NULL DEFAULT 0"
+                """
+                CREATE TABLE IF NOT EXISTS giocatori (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    nome TEXT NOT NULL UNIQUE,
+                    password TEXT NOT NULL,
+                    elo INTEGER NOT NULL DEFAULT 1200,
+                    mosse_valutate INTEGER NOT NULL DEFAULT 0
+                )
+                """
             )
-
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS problemi_giocatore (
-                nome_giocatore TEXT NOT NULL,
-                chiave_problema TEXT NOT NULL,
-                risolto INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (nome_giocatore, chiave_problema)
+            colonne = [
+                row["name"] for row in conn.execute("PRAGMA table_info(giocatori)").fetchall()
+            ]
+            if "mosse_valutate" not in colonne:
+                conn.execute(
+                    "ALTER TABLE giocatori ADD COLUMN mosse_valutate INTEGER NOT NULL DEFAULT 0"
+                )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS problemi_giocatore (
+                    nome_giocatore TEXT NOT NULL,
+                    chiave_problema TEXT NOT NULL,
+                    risolto INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (nome_giocatore, chiave_problema)
+                )
+                """
             )
-            """
-        )
         conn.commit()
     finally:
         conn.close()
+
+
+def _fetch_one(conn, sql: str, params: tuple = ()):
+    query = _q(sql)
+    if USA_POSTGRES:
+        with conn.cursor() as cur:
+            cur.execute(query, params)
+            return cur.fetchone()
+    return conn.execute(query, params).fetchone()
+
+
+def _fetch_all(conn, sql: str, params: tuple = ()):
+    query = _q(sql)
+    if USA_POSTGRES:
+        with conn.cursor() as cur:
+            cur.execute(query, params)
+            return cur.fetchall()
+    return conn.execute(query, params).fetchall()
+
+
+def _execute(conn, sql: str, params: tuple = ()) -> None:
+    query = _q(sql)
+    if USA_POSTGRES:
+        with conn.cursor() as cur:
+            cur.execute(query, params)
+    else:
+        conn.execute(query, params)
 
 
 def cp_da_score(score: chess.engine.Score | None, mate_cp: int = 10000) -> float:
@@ -254,7 +355,7 @@ def posizione_accettabile_per_giocatore(
     return True, None
 
 
-def elimina_posizione_db(_conn: sqlite3.Connection, _riga: dict) -> None:
+def elimina_posizione_db(_conn, _riga: dict) -> None:
     # Il database delle posizioni statiche viene aperto in sola lettura e non viene modificato.
     return
 
@@ -389,14 +490,12 @@ def registrati():
 
     conn = get_conn_giocatori()
     try:
-        esistente = conn.execute(
-            "SELECT id FROM giocatori WHERE nome = ?",
-            (nome,),
-        ).fetchone()
+        esistente = _fetch_one(conn, "SELECT id FROM giocatori WHERE nome = ?", (nome,))
         if esistente:
             return jsonify({"errore": "Questo nome giocatore esiste già."}), 409
 
-        conn.execute(
+        _execute(
+            conn,
             "INSERT INTO giocatori (nome, password, elo, mosse_valutate) VALUES (?, ?, ?, 0)",
             (nome, password, ELO_INIZIALE),
         )
@@ -422,10 +521,11 @@ def login():
 
     conn = get_conn_giocatori()
     try:
-        riga = conn.execute(
+        riga = _fetch_one(
+            conn,
             "SELECT nome, password, elo, mosse_valutate FROM giocatori WHERE nome = ?",
             (nome,),
-        ).fetchone()
+        )
 
         if riga is None or riga["password"] != password:
             return jsonify({"errore": "Nome o password non corretti."}), 401
@@ -440,26 +540,23 @@ def login():
         conn.close()
 
 
-def _leggi_statistiche_mappa(
-    conn_s: sqlite3.Connection, ids: list[str]
-) -> dict[str, dict]:
+def _leggi_statistiche_mappa(conn_s, ids: list[str]) -> dict[str, dict]:
     if not ids:
         return {}
-    placeholders = ", ".join("?" for _ in ids)
-    righe = conn_s.execute(
+    placeholders = _ph(len(ids))
+    righe = _fetch_all(
+        conn_s,
         f"""
         SELECT id_problema, elo, attempts, successes, somma_elo_giocatori
         FROM statistiche_posizioni
         WHERE id_problema IN ({placeholders})
         """,
-        ids,
-    ).fetchall()
+        tuple(ids),
+    )
     return {str(r["id_problema"]): dict(r) for r in righe}
 
 
-def _combina_posizione_con_stats(
-    riga_p: sqlite3.Row, stats: dict | None
-) -> dict:
+def _combina_posizione_con_stats(riga_p: sqlite3.Row, stats: dict | None) -> dict:
     s = stats or {}
     return {
         "fen": riga_p["fen"],
@@ -475,7 +572,7 @@ def _combina_posizione_con_stats(
 
 def _pesca_riga_posizione(
     conn_p: sqlite3.Connection,
-    conn_s: sqlite3.Connection,
+    conn_s,
     id_problema: str | None,
     elo_target: int | None,
     elo_rif: int | None = None,
@@ -505,7 +602,8 @@ def _pesca_riga_posizione(
         elo_low = max(0, base + d_min)
         elo_high = max(elo_low, base + d_max)
 
-        righe_s = conn_s.execute(
+        righe_s = _fetch_all(
+            conn_s,
             """
             SELECT id_problema, elo, attempts, successes, somma_elo_giocatori
             FROM statistiche_posizioni
@@ -514,7 +612,7 @@ def _pesca_riga_posizione(
             LIMIT 25
             """,
             (elo_low, elo_high),
-        ).fetchall()
+        )
         for rs in righe_s:
             riga_p = conn_p.execute(
                 """
@@ -528,7 +626,8 @@ def _pesca_riga_posizione(
                 return _combina_posizione_con_stats(riga_p, dict(rs))
 
     if elo_target is not None:
-        righe_s = conn_s.execute(
+        righe_s = _fetch_all(
+            conn_s,
             """
             SELECT id_problema, elo, attempts, successes, somma_elo_giocatori
             FROM statistiche_posizioni
@@ -537,7 +636,7 @@ def _pesca_riga_posizione(
             LIMIT 25
             """,
             (elo_target,),
-        ).fetchall()
+        )
         for rs in righe_s:
             riga_p = conn_p.execute(
                 """
@@ -802,21 +901,23 @@ def valuta_mossa():
     if nome_giocatore:
         conn_g = get_conn_giocatori()
         try:
-            riga_g = conn_g.execute(
+            riga_g = _fetch_one(
+                conn_g,
                 "SELECT elo, mosse_valutate FROM giocatori WHERE nome = ?",
                 (nome_giocatore,),
-            ).fetchone()
+            )
             if riga_g is not None:
                 elo_attuale_giocatore = int(riga_g["elo"])
 
             if chiave_problema:
-                gia_fatto = conn_g.execute(
+                gia_fatto = _fetch_one(
+                    conn_g,
                     """
                     SELECT risolto FROM problemi_giocatore
                     WHERE nome_giocatore = ? AND chiave_problema = ?
                     """,
                     (nome_giocatore, chiave_problema),
-                ).fetchone()
+                )
 
                 gia_valutato = gia_fatto is not None
                 gia_risolto = bool(gia_fatto and gia_fatto["risolto"])
@@ -837,7 +938,8 @@ def valuta_mossa():
                                 elo_attuale_giocatore, elo_p, punteggio, k_usato
                             )
                             nuove_mosse_valutate = mosse_attuali + 1
-                            conn_g.execute(
+                            _execute(
+                                conn_g,
                                 "UPDATE giocatori SET elo = ?, mosse_valutate = ? WHERE nome = ?",
                                 (
                                     nuovo_elo_giocatore,
@@ -850,15 +952,28 @@ def valuta_mossa():
                             pass
 
                 stato_risolto = 1 if (gia_risolto or puzzle_risolto) else 0
-                conn_g.execute(
-                    """
-                    INSERT INTO problemi_giocatore (nome_giocatore, chiave_problema, risolto)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(nome_giocatore, chiave_problema)
-                    DO UPDATE SET risolto = MAX(problemi_giocatore.risolto, excluded.risolto)
-                    """,
-                    (nome_giocatore, chiave_problema, stato_risolto),
-                )
+                if USA_POSTGRES:
+                    _execute(
+                        conn_g,
+                        """
+                        INSERT INTO problemi_giocatore (nome_giocatore, chiave_problema, risolto)
+                        VALUES (%s, %s, %s)
+                        ON CONFLICT(nome_giocatore, chiave_problema)
+                        DO UPDATE SET risolto = GREATEST(problemi_giocatore.risolto, EXCLUDED.risolto)
+                        """,
+                        (nome_giocatore, chiave_problema, stato_risolto),
+                    )
+                else:
+                    _execute(
+                        conn_g,
+                        """
+                        INSERT INTO problemi_giocatore (nome_giocatore, chiave_problema, risolto)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(nome_giocatore, chiave_problema)
+                        DO UPDATE SET risolto = MAX(problemi_giocatore.risolto, excluded.risolto)
+                        """,
+                        (nome_giocatore, chiave_problema, stato_risolto),
+                    )
                 conn_g.commit()
         finally:
             conn_g.close()
@@ -888,14 +1003,15 @@ def valuta_mossa():
                     id_risolto = str(riga_p["id_problema"])
 
             if id_risolto is not None:
-                riga_s = conn_s.execute(
+                riga_s = _fetch_one(
+                    conn_s,
                     """
                     SELECT elo, attempts, successes, somma_elo_giocatori
                     FROM statistiche_posizioni
                     WHERE id_problema = ?
                     """,
                     (id_risolto,),
-                ).fetchone()
+                )
 
                 elo_p_att = (
                     int(riga_s["elo"])
@@ -917,17 +1033,18 @@ def valuta_mossa():
                 nuovi_successes = succ_att + (1 if puzzle_risolto else 0)
                 nuova_somma_elo = somma_elo_att + elo_attuale_giocatore
 
-                conn_s.execute(
+                _execute(
+                    conn_s,
                     """
                     INSERT INTO statistiche_posizioni (
                         id_problema, elo, attempts, successes, somma_elo_giocatori
                     )
                     VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT(id_problema) DO UPDATE SET
-                        elo = excluded.elo,
-                        attempts = excluded.attempts,
-                        successes = excluded.successes,
-                        somma_elo_giocatori = excluded.somma_elo_giocatori
+                        elo = EXCLUDED.elo,
+                        attempts = EXCLUDED.attempts,
+                        successes = EXCLUDED.successes,
+                        somma_elo_giocatori = EXCLUDED.somma_elo_giocatori
                     """,
                     (
                         id_risolto,
@@ -976,6 +1093,7 @@ def valuta_mossa():
 def health():
     return jsonify({
         "status": "ok",
+        "database": "postgres" if USA_POSTGRES else "sqlite",
         "stockfish_trovato": os.path.exists(STOCKFISH_PATH),
         "stockfish_path": STOCKFISH_PATH,
     })
