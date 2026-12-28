@@ -33,9 +33,9 @@ STOCKFISH_PATH = (
 
 ELO_INIZIALE = 1200
 ELO_PUZZLE_DEFAULT = 1500
-MAX_DEPTH_ANALISI = int(os.environ.get("MAX_DEPTH_ANALISI", "16"))
+MAX_DEPTH_ANALISI = int(os.environ.get("MAX_DEPTH_ANALISI", "12"))
 SOGLIA_MIN_CP_GIOCATORE = -200.0  # -2.00 pedoni per chi risolve il problema
-DEPTH_FILTRO_POSIZIONE = int(os.environ.get("DEPTH_FILTRO_POSIZIONE", "8"))
+DEPTH_FILTRO_POSIZIONE = int(os.environ.get("DEPTH_FILTRO_POSIZIONE", "6"))
 MAX_TENTATIVI_FILTRO = int(os.environ.get("MAX_TENTATIVI_FILTRO", "10"))
 STOCKFISH_LIMIT_SEC = float(os.environ.get("STOCKFISH_LIMIT_SEC", "1.5"))
 ELIMINA_POSIZIONI_SFAVOREVOLI = (
@@ -414,7 +414,14 @@ class AnalisiInCorso:
 
         try:
             with chess.engine.SimpleEngine.popen_uci(STOCKFISH_PATH) as engine:
-                for depth in range(8, self.max_depth + 1, 2):
+                step = max(2, min(4, self.max_depth))
+                depths = list(range(8, self.max_depth + 1, step))
+                if not depths:
+                    depths = [self.max_depth]
+                elif depths[-1] != self.max_depth:
+                    depths.append(self.max_depth)
+
+                for idx, depth in enumerate(depths):
                     if self.stop_event.is_set():
                         break
                     limite = chess.engine.Limit(depth=depth)
@@ -433,8 +440,12 @@ class AnalisiInCorso:
                         mossa_migliore_uci = mossa_migliore.uci()
                         mossa_migliore_san = formatta_mossa_con_numero(board, mossa_migliore)
 
-                    cand = mosse_candidate_posizione_attuale(
-                        engine, board, chess.engine.Limit(depth=min(depth, 16)), multipv=3
+                    cand = (
+                        mosse_candidate_posizione_attuale(
+                            engine, board, chess.engine.Limit(depth=min(depth, 12)), multipv=3
+                        )
+                        if idx == len(depths) - 1
+                        else []
                     )
                     if self.stop_event.is_set():
                         break
@@ -451,7 +462,7 @@ class AnalisiInCorso:
                             "turno_attuale": turno_attuale,
                             "mosse_candidate": cand,
                         }
-                    time.sleep(0.15)
+                    time.sleep(0.25)
         except Exception as exc:
             with self.lock:
                 self.errore = str(exc)
@@ -469,8 +480,8 @@ def avvia_o_recupera_analisi(fen: str) -> AnalisiInCorso:
         esistente = _analisi_attive.get(fen)
         if esistente is not None and (not esistente.completata or esistente.payload):
             return esistente
-        if len(_analisi_attive) >= 8:
-            vecchie_chiavi = list(_analisi_attive.keys())[:-7]
+        if len(_analisi_attive) >= 6:
+            vecchie_chiavi = list(_analisi_attive.keys())[:-5]
             for k in vecchie_chiavi:
                 _analisi_attive[k].ferma()
                 del _analisi_attive[k]
@@ -609,7 +620,7 @@ def _pesca_riga_posizione(
             FROM statistiche_posizioni
             WHERE elo BETWEEN ? AND ?
             ORDER BY RANDOM()
-            LIMIT 25
+            LIMIT 40
             """,
             (elo_low, elo_high),
         )
@@ -625,6 +636,24 @@ def _pesca_riga_posizione(
             if riga_p is not None:
                 return _combina_posizione_con_stats(riga_p, dict(rs))
 
+        if elo_low <= ELO_PUZZLE_DEFAULT <= elo_high:
+            righe_p = conn_p.execute(
+                """
+                SELECT fen, site, move_number, id_problema
+                FROM posizioni
+                ORDER BY RANDOM()
+                LIMIT 25
+                """
+            ).fetchall()
+            if righe_p:
+                ids = [str(r["id_problema"]) for r in righe_p if r["id_problema"] is not None]
+                stats_map = _leggi_statistiche_mappa(conn_s, ids)
+                for rp in righe_p:
+                    s = stats_map.get(str(rp["id_problema"]))
+                    elo_eff = int(s["elo"]) if (s and s.get("elo") is not None) else ELO_PUZZLE_DEFAULT
+                    if elo_low <= elo_eff <= elo_high:
+                        return _combina_posizione_con_stats(rp, s)
+
     if elo_target is not None:
         righe_s = _fetch_all(
             conn_s,
@@ -632,7 +661,7 @@ def _pesca_riga_posizione(
             SELECT id_problema, elo, attempts, successes, somma_elo_giocatori
             FROM statistiche_posizioni
             WHERE elo >= ?
-            ORDER BY elo ASC
+            ORDER BY elo ASC, RANDOM()
             LIMIT 25
             """,
             (elo_target,),
@@ -649,19 +678,13 @@ def _pesca_riga_posizione(
             if riga_p is not None:
                 return _combina_posizione_con_stats(riga_p, dict(rs))
 
-    max_id = conn_p.execute("SELECT MAX(rowid) FROM posizioni").fetchone()[0]
-    if not max_id:
-        return None
-
     riga_p = conn_p.execute(
         """
         SELECT fen, site, move_number, id_problema
         FROM posizioni
-        WHERE rowid >= (abs(random()) % ?) + 1
-        ORDER BY rowid ASC
+        ORDER BY RANDOM()
         LIMIT 1
-        """,
-        (max_id,),
+        """
     ).fetchone()
     if riga_p is None:
         return None
@@ -744,7 +767,7 @@ def mossa_iniziale_stockfish():
         })
 
     with chess.engine.SimpleEngine.popen_uci(STOCKFISH_PATH) as engine:
-        res = engine.play(board, chess.engine.Limit(depth=12))
+        res = engine.play(board, chess.engine.Limit(depth=10))
         mossa_san = None
         mossa_uci = None
         if res.move is not None and res.move in board.legal_moves:
@@ -839,7 +862,7 @@ def valuta_mossa():
     risposta_sf_to = None
 
     with chess.engine.SimpleEngine.popen_uci(STOCKFISH_PATH) as engine:
-        limite = chess.engine.Limit(depth=14)
+        limite = chess.engine.Limit(depth=12)
 
         info_prima = engine.analyse(board_prima, limite)
         score_prima_pov = info_prima["score"].pov(colore_giocatore)
@@ -865,12 +888,12 @@ def valuta_mossa():
         win_dopo = calcola_win_pct(cp_dopo_pov)
 
         mosse_candidate = mosse_candidate_posizione_attuale(
-            engine, board_dopo, chess.engine.Limit(depth=12), multipv=3
+            engine, board_dopo, chess.engine.Limit(depth=10), multipv=3
         )
         turno_attuale = "w" if board_dopo.turn == chess.WHITE else "b"
 
         if gioca_risposta_sf and not board_dopo.is_game_over():
-            risultato_sf = engine.play(board_dopo, chess.engine.Limit(depth=12))
+            risultato_sf = engine.play(board_dopo, chess.engine.Limit(depth=10))
             if risultato_sf.move is not None and risultato_sf.move in board_dopo.legal_moves:
                 mossa_sf = risultato_sf.move
                 risposta_sf_san = board_dopo.san(mossa_sf)
@@ -1033,27 +1056,50 @@ def valuta_mossa():
                 nuovi_successes = succ_att + (1 if puzzle_risolto else 0)
                 nuova_somma_elo = somma_elo_att + elo_attuale_giocatore
 
-                _execute(
-                    conn_s,
-                    """
-                    INSERT INTO statistiche_posizioni (
-                        id_problema, elo, attempts, successes, somma_elo_giocatori
+                if USA_POSTGRES:
+                    _execute(
+                        conn_s,
+                        """
+                        INSERT INTO statistiche_posizioni (
+                            id_problema, elo, attempts, successes, somma_elo_giocatori
+                        )
+                        VALUES (%s, %s, %s, %s, %s)
+                        ON CONFLICT(id_problema) DO UPDATE SET
+                            elo = EXCLUDED.elo,
+                            attempts = EXCLUDED.attempts,
+                            successes = EXCLUDED.successes,
+                            somma_elo_giocatori = EXCLUDED.somma_elo_giocatori
+                        """,
+                        (
+                            id_risolto,
+                            nuovo_elo_puzzle,
+                            nuovi_attempts,
+                            nuovi_successes,
+                            nuova_somma_elo,
+                        ),
                     )
-                    VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT(id_problema) DO UPDATE SET
-                        elo = EXCLUDED.elo,
-                        attempts = EXCLUDED.attempts,
-                        successes = EXCLUDED.successes,
-                        somma_elo_giocatori = EXCLUDED.somma_elo_giocatori
-                    """,
-                    (
-                        id_risolto,
-                        nuovo_elo_puzzle,
-                        nuovi_attempts,
-                        nuovi_successes,
-                        nuova_somma_elo,
-                    ),
-                )
+                else:
+                    _execute(
+                        conn_s,
+                        """
+                        INSERT INTO statistiche_posizioni (
+                            id_problema, elo, attempts, successes, somma_elo_giocatori
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(id_problema) DO UPDATE SET
+                            elo = EXCLUDED.elo,
+                            attempts = EXCLUDED.attempts,
+                            successes = EXCLUDED.successes,
+                            somma_elo_giocatori = EXCLUDED.somma_elo_giocatori
+                        """,
+                        (
+                            id_risolto,
+                            nuovo_elo_puzzle,
+                            nuovi_attempts,
+                            nuovi_successes,
+                            nuova_somma_elo,
+                        ),
+                    )
                 conn_s.commit()
         finally:
             conn_p.close()
