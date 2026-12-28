@@ -12,7 +12,8 @@ from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_POSIZIONI_PATH = BASE_DIR / "posizioni_2013_01.sqlite"
+DB_POSIZIONI_PATH = BASE_DIR / "posizioni_statiche.sqlite"
+DB_STATISTICHE_PATH = BASE_DIR / "statistiche_posizioni.sqlite"
 DB_GIOCATORI_PATH = BASE_DIR / "giocatori.sqlite"
 STOCKFISH_PATH = (
     os.environ.get("STOCKFISH_PATH")
@@ -21,6 +22,7 @@ STOCKFISH_PATH = (
 )
 
 ELO_INIZIALE = 1200
+ELO_PUZZLE_DEFAULT = 1500
 MAX_DEPTH_ANALISI = int(os.environ.get("MAX_DEPTH_ANALISI", "16"))
 SOGLIA_MIN_CP_GIOCATORE = -200.0  # -2.00 pedoni per chi risolve il problema
 DEPTH_FILTRO_POSIZIONE = int(os.environ.get("DEPTH_FILTRO_POSIZIONE", "8"))
@@ -45,15 +47,41 @@ def serve_chess_pieces(filename: str):
 
 
 def get_conn_posizioni() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_POSIZIONI_PATH)
+    uri = f"{DB_POSIZIONI_PATH.resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def get_conn_statistiche() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(DB_STATISTICHE_PATH))
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def get_conn_giocatori() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_GIOCATORI_PATH)
+    conn = sqlite3.connect(str(DB_GIOCATORI_PATH))
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def init_db_statistiche() -> None:
+    conn = get_conn_statistiche()
+    try:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS statistiche_posizioni (
+                id_problema TEXT PRIMARY KEY,
+                elo INTEGER NOT NULL DEFAULT 1500,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                successes INTEGER NOT NULL DEFAULT 0,
+                somma_elo_giocatori INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def init_db_giocatori() -> None:
@@ -226,20 +254,9 @@ def posizione_accettabile_per_giocatore(
     return True, None
 
 
-def elimina_posizione_db(conn: sqlite3.Connection, riga: sqlite3.Row) -> None:
-    if not ELIMINA_POSIZIONI_SFAVOREVOLI:
-        return
-    if riga["id_problema"] is not None:
-        conn.execute(
-            "DELETE FROM posizioni WHERE id_problema = ?",
-            (riga["id_problema"],),
-        )
-    else:
-        conn.execute(
-            "DELETE FROM posizioni WHERE fen = ?",
-            (riga["fen"],),
-        )
-    conn.commit()
+def elimina_posizione_db(_conn: sqlite3.Connection, _riga: dict) -> None:
+    # Il database delle posizioni statiche viene aperto in sola lettura e non viene modificato.
+    return
 
 
 class AnalisiInCorso:
@@ -423,24 +440,61 @@ def login():
         conn.close()
 
 
+def _leggi_statistiche_mappa(
+    conn_s: sqlite3.Connection, ids: list[str]
+) -> dict[str, dict]:
+    if not ids:
+        return {}
+    placeholders = ", ".join("?" for _ in ids)
+    righe = conn_s.execute(
+        f"""
+        SELECT id_problema, elo, attempts, successes, somma_elo_giocatori
+        FROM statistiche_posizioni
+        WHERE id_problema IN ({placeholders})
+        """,
+        ids,
+    ).fetchall()
+    return {str(r["id_problema"]): dict(r) for r in righe}
+
+
+def _combina_posizione_con_stats(
+    riga_p: sqlite3.Row, stats: dict | None
+) -> dict:
+    s = stats or {}
+    return {
+        "fen": riga_p["fen"],
+        "site": riga_p["site"],
+        "move_number": riga_p["move_number"],
+        "id_problema": riga_p["id_problema"],
+        "elo": int(s["elo"]) if s.get("elo") is not None else ELO_PUZZLE_DEFAULT,
+        "attempts": int(s.get("attempts") or 0),
+        "successes": int(s.get("successes") or 0),
+        "somma_elo_giocatori": int(s.get("somma_elo_giocatori") or 0),
+    }
+
+
 def _pesca_riga_posizione(
-    conn: sqlite3.Connection,
+    conn_p: sqlite3.Connection,
+    conn_s: sqlite3.Connection,
     id_problema: str | None,
     elo_target: int | None,
     elo_rif: int | None = None,
     diff_min: int | None = None,
     diff_max: int | None = None,
-) -> sqlite3.Row | None:
+) -> dict | None:
     if id_problema:
-        return conn.execute(
+        riga_p = conn_p.execute(
             """
-            SELECT fen, site, move_number, id_problema,
-                   elo, attempts, successes, somma_elo_giocatori
+            SELECT fen, site, move_number, id_problema
             FROM posizioni
             WHERE id_problema = ?
             """,
             (id_problema,),
         ).fetchone()
+        if riga_p is None:
+            return None
+        stats_map = _leggi_statistiche_mappa(conn_s, [str(riga_p["id_problema"])])
+        return _combina_posizione_con_stats(riga_p, stats_map.get(str(riga_p["id_problema"])))
 
     if diff_min is not None or diff_max is not None:
         base = elo_rif if elo_rif is not None else ELO_INIZIALE
@@ -451,41 +505,58 @@ def _pesca_riga_posizione(
         elo_low = max(0, base + d_min)
         elo_high = max(elo_low, base + d_max)
 
-        riga_range = conn.execute(
+        righe_s = conn_s.execute(
             """
-            SELECT fen, site, move_number, id_problema,
-                   elo, attempts, successes, somma_elo_giocatori
-            FROM posizioni
+            SELECT id_problema, elo, attempts, successes, somma_elo_giocatori
+            FROM statistiche_posizioni
             WHERE elo BETWEEN ? AND ?
             ORDER BY RANDOM()
-            LIMIT 1
+            LIMIT 25
             """,
             (elo_low, elo_high),
-        ).fetchone()
-        if riga_range is not None:
-            return riga_range
+        ).fetchall()
+        for rs in righe_s:
+            riga_p = conn_p.execute(
+                """
+                SELECT fen, site, move_number, id_problema
+                FROM posizioni
+                WHERE id_problema = ?
+                """,
+                (rs["id_problema"],),
+            ).fetchone()
+            if riga_p is not None:
+                return _combina_posizione_con_stats(riga_p, dict(rs))
 
     if elo_target is not None:
-        return conn.execute(
+        righe_s = conn_s.execute(
             """
-            SELECT fen, site, move_number, id_problema,
-                   elo, attempts, successes, somma_elo_giocatori
-            FROM posizioni
+            SELECT id_problema, elo, attempts, successes, somma_elo_giocatori
+            FROM statistiche_posizioni
             WHERE elo >= ?
             ORDER BY elo ASC
-            LIMIT 1
+            LIMIT 25
             """,
             (elo_target,),
-        ).fetchone()
+        ).fetchall()
+        for rs in righe_s:
+            riga_p = conn_p.execute(
+                """
+                SELECT fen, site, move_number, id_problema
+                FROM posizioni
+                WHERE id_problema = ?
+                """,
+                (rs["id_problema"],),
+            ).fetchone()
+            if riga_p is not None:
+                return _combina_posizione_con_stats(riga_p, dict(rs))
 
-    max_id = conn.execute("SELECT MAX(rowid) FROM posizioni").fetchone()[0]
+    max_id = conn_p.execute("SELECT MAX(rowid) FROM posizioni").fetchone()[0]
     if not max_id:
         return None
 
-    return conn.execute(
+    riga_p = conn_p.execute(
         """
-        SELECT fen, site, move_number, id_problema,
-               elo, attempts, successes, somma_elo_giocatori
+        SELECT fen, site, move_number, id_problema
         FROM posizioni
         WHERE rowid >= (abs(random()) % ?) + 1
         ORDER BY rowid ASC
@@ -493,6 +564,10 @@ def _pesca_riga_posizione(
         """,
         (max_id,),
     ).fetchone()
+    if riga_p is None:
+        return None
+    stats_map = _leggi_statistiche_mappa(conn_s, [str(riga_p["id_problema"])])
+    return _combina_posizione_con_stats(riga_p, stats_map.get(str(riga_p["id_problema"])))
 
 
 @app.get("/api/posizione")
@@ -508,12 +583,14 @@ def get_posizione():
     if not os.path.exists(STOCKFISH_PATH):
         return jsonify({"errore": f"Stockfish non trovato in '{STOCKFISH_PATH}'"}), 500
 
-    conn = get_conn_posizioni()
+    conn_p = get_conn_posizioni()
+    conn_s = get_conn_statistiche()
     try:
         with chess.engine.SimpleEngine.popen_uci(STOCKFISH_PATH) as engine:
             for _ in range(MAX_TENTATIVI_FILTRO):
                 riga = _pesca_riga_posizione(
-                    conn,
+                    conn_p,
+                    conn_s,
                     id_problema,
                     elo_target,
                     elo_rif=elo_rif,
@@ -525,17 +602,18 @@ def get_posizione():
 
                 ok, _motivo = posizione_accettabile_per_giocatore(engine, riga["fen"])
                 if ok:
-                    return jsonify(dict(riga))
+                    return jsonify(riga)
 
-                elimina_posizione_db(conn, riga)
+                elimina_posizione_db(conn_p, riga)
                 if id_problema:
                     return jsonify({
-                        "errore": "Posizione rimossa perché sfavorevole (< -2.00) per il giocatore."
+                        "errore": "Posizione sfavorevole (< -2.00) per il giocatore."
                     }), 404
 
         return jsonify({"errore": "Nessuna posizione valida trovata nei tentativi disponibili"}), 404
     finally:
-        conn.close()
+        conn_p.close()
+        conn_s.close()
 
 
 @app.post("/api/mossa-iniziale-stockfish")
@@ -793,32 +871,44 @@ def valuta_mossa():
         and (id_problema is not None or fen_prima)
     ):
         conn_p = get_conn_posizioni()
+        conn_s = get_conn_statistiche()
         try:
-            if id_problema is not None:
+            id_risolto = str(id_problema) if id_problema is not None else None
+            if id_risolto is None and fen_prima:
                 riga_p = conn_p.execute(
                     """
-                    SELECT rowid, elo, attempts, successes, somma_elo_giocatori
-                    FROM posizioni
-                    WHERE id_problema = ?
-                    """,
-                    (id_problema,),
-                ).fetchone()
-            else:
-                riga_p = conn_p.execute(
-                    """
-                    SELECT rowid, elo, attempts, successes, somma_elo_giocatori
+                    SELECT id_problema
                     FROM posizioni
                     WHERE fen = ?
                     LIMIT 1
                     """,
                     (fen_prima,),
                 ).fetchone()
+                if riga_p is not None and riga_p["id_problema"] is not None:
+                    id_risolto = str(riga_p["id_problema"])
 
-            if riga_p is not None:
-                elo_p_att = int(riga_p["elo"] if riga_p["elo"] is not None else ELO_INIZIALE)
-                att_att = int(riga_p["attempts"] or 0)
-                succ_att = int(riga_p["successes"] or 0)
-                somma_elo_att = int(riga_p["somma_elo_giocatori"] or 0)
+            if id_risolto is not None:
+                riga_s = conn_s.execute(
+                    """
+                    SELECT elo, attempts, successes, somma_elo_giocatori
+                    FROM statistiche_posizioni
+                    WHERE id_problema = ?
+                    """,
+                    (id_risolto,),
+                ).fetchone()
+
+                elo_p_att = (
+                    int(riga_s["elo"])
+                    if riga_s is not None and riga_s["elo"] is not None
+                    else ELO_PUZZLE_DEFAULT
+                )
+                att_att = int(riga_s["attempts"] or 0) if riga_s is not None else 0
+                succ_att = int(riga_s["successes"] or 0) if riga_s is not None else 0
+                somma_elo_att = (
+                    int(riga_s["somma_elo_giocatori"] or 0)
+                    if riga_s is not None
+                    else 0
+                )
 
                 nuovo_elo_puzzle = calcola_nuovo_elo_puzzle(
                     elo_p_att, elo_attuale_giocatore, punteggio, att_att
@@ -827,23 +917,30 @@ def valuta_mossa():
                 nuovi_successes = succ_att + (1 if puzzle_risolto else 0)
                 nuova_somma_elo = somma_elo_att + elo_attuale_giocatore
 
-                conn_p.execute(
+                conn_s.execute(
                     """
-                    UPDATE posizioni
-                    SET elo = ?, attempts = ?, successes = ?, somma_elo_giocatori = ?
-                    WHERE rowid = ?
+                    INSERT INTO statistiche_posizioni (
+                        id_problema, elo, attempts, successes, somma_elo_giocatori
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(id_problema) DO UPDATE SET
+                        elo = excluded.elo,
+                        attempts = excluded.attempts,
+                        successes = excluded.successes,
+                        somma_elo_giocatori = excluded.somma_elo_giocatori
                     """,
                     (
+                        id_risolto,
                         nuovo_elo_puzzle,
                         nuovi_attempts,
                         nuovi_successes,
                         nuova_somma_elo,
-                        riga_p["rowid"],
                     ),
                 )
-                conn_p.commit()
+                conn_s.commit()
         finally:
             conn_p.close()
+            conn_s.close()
 
     return jsonify({
         "fen_prima": fen_prima,
@@ -884,6 +981,7 @@ def health():
     })
 
 
+init_db_statistiche()
 init_db_giocatori()
 
 if __name__ == "__main__":
